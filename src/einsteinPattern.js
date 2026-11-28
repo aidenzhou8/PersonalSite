@@ -72,12 +72,14 @@ function getIntersectPoint(p1, q1, p2, q2) {
   return vec(p1.x + uA * (q1.x - p1.x), p1.y + uA * (q1.y - p1.y));
 }
 
-const hatOutline = [
+export const HAT_OUTLINE = [
   hexToCart(0, 0), hexToCart(-1, -1), hexToCart(0, -2), hexToCart(2, -2),
   hexToCart(2, -1), hexToCart(4, -2), hexToCart(5, -1), hexToCart(4, 0),
   hexToCart(3, 0), hexToCart(2, 2), hexToCart(0, 3), hexToCart(0, 2),
   hexToCart(-1, 2),
 ];
+
+const hatOutline = HAT_OUTLINE;
 
 const RULES = [
   ['H'],
@@ -116,7 +118,7 @@ function HInit() {
     vec(0, 0), vec(4, 0), vec(4.5, Y_AXIS.y), vec(2.5, 5 * Y_AXIS.y),
     vec(1.5, 5 * Y_AXIS.y), vec(-Y_AXIS.x, Y_AXIS.y),
   ];
-  const meta = { shape: H_outline, width: 2, children: [] };
+  const meta = { type: 'H', shape: H_outline, width: 2, children: [] };
   meta.addChild = (T, geom) => meta.children.push({ T, geom });
   meta.addChild(matchShapes(hatOutline[5], hatOutline[7], H_outline[5], H_outline[0]), { shape: hatOutline, draw: () => {} });
   meta.addChild(matchShapes(hatOutline[9], hatOutline[11], H_outline[1], H_outline[2]), { shape: hatOutline, draw: () => {} });
@@ -130,7 +132,7 @@ function HInit() {
 
 function TInit() {
   const T_outline = [vec(0, 0), vec(3, 0), vec(1.5, 3 * Y_AXIS.y)];
-  const meta = { shape: T_outline, width: 2, children: [] };
+  const meta = { type: 'T', shape: T_outline, width: 2, children: [] };
   meta.addChild = (T, geom) => meta.children.push({ T, geom });
   meta.addChild([Y_AXIS.x, 0, Y_AXIS.x, 0, Y_AXIS.x, Y_AXIS.y], { shape: hatOutline, draw: () => {} });
   return meta;
@@ -138,7 +140,7 @@ function TInit() {
 
 function PInit() {
   const P_outline = [vec(0, 0), vec(4, 0), vec(3, 2 * Y_AXIS.y), vec(-1, 2 * Y_AXIS.y)];
-  const meta = { shape: P_outline, width: 2, children: [] };
+  const meta = { type: 'P', shape: P_outline, width: 2, children: [] };
   meta.addChild = (T, geom) => meta.children.push({ T, geom });
   meta.addChild([Y_AXIS.x, 0, 1.5, 0, Y_AXIS.x, Y_AXIS.y], { shape: hatOutline, draw: () => {} });
   meta.addChild(matMul(getTranslMat(0, 2 * Y_AXIS.y), matMul(
@@ -150,7 +152,7 @@ function PInit() {
 
 function FInit() {
   const F_outline = [vec(0, 0), vec(3, 0), vec(3.5, Y_AXIS.y), vec(3, 2 * Y_AXIS.y), vec(-1, 2 * Y_AXIS.y)];
-  const meta = { shape: F_outline, width: 2, children: [] };
+  const meta = { type: 'F', shape: F_outline, width: 2, children: [] };
   meta.addChild = (T, geom) => meta.children.push({ T, geom });
   meta.addChild([Y_AXIS.x, 0, 1.5, 0, Y_AXIS.x, Y_AXIS.y], { shape: hatOutline, draw: () => {} });
   meta.addChild(matMul(getTranslMat(0, 2 * Y_AXIS.y), matMul(
@@ -226,14 +228,14 @@ function constructMetatiles(patch) {
   new_H_outline.push(vecSub(new_H_outline[3], w));
   new_H_outline.push(matVecMul(patch.children[6].T, patch.children[6].geom.shape[2]));
 
-  const new_H = { shape: new_H_outline, width: patch.width * 2, children: [] };
+  const new_H = { type: 'H', shape: new_H_outline, width: patch.width * 2, children: [] };
   new_H.addChild = (T, geom) => new_H.children.push({ T, geom });
   for (const i of [0, 9, 16, 27, 26, 6, 1, 8, 10, 15]) {
     new_H.addChild(patch.children[i].T, patch.children[i].geom);
   }
 
   const new_P_outline = [p72, vecAdd(p72, vecSub(bps1, llc)), bps1, llc];
-  const new_P = { shape: new_P_outline, width: patch.width * 2, children: [] };
+  const new_P = { type: 'P', shape: new_P_outline, width: patch.width * 2, children: [] };
   new_P.addChild = (T, geom) => new_P.children.push({ T, geom });
   for (const i of [7, 2, 3, 4, 28]) {
     new_P.addChild(patch.children[i].T, patch.children[i].geom);
@@ -244,7 +246,7 @@ function constructMetatiles(patch) {
     matVecMul(patch.children[25].T, patch.children[25].geom.shape[0]),
     p252, vecAdd(p252, vecSub(llc, bps1)),
   ];
-  const new_F = { shape: new_F_outline, width: patch.width * 2, children: [] };
+  const new_F = { type: 'F', shape: new_F_outline, width: patch.width * 2, children: [] };
   new_F.addChild = (T, geom) => new_F.children.push({ T, geom });
   for (const i of [21, 20, 22, 23, 24, 25]) {
     new_F.addChild(patch.children[i].T, patch.children[i].geom);
@@ -254,7 +256,7 @@ function constructMetatiles(patch) {
   const BBB = vecAdd(new_H_outline[1], vecSub(new_H_outline[4], new_H_outline[5]));
   const CCC = matVecMul(getRotMatAboutPoint(BBB, -PI / 3), AAA);
   const new_T_outline = [BBB, CCC, AAA];
-  const new_T = { shape: new_T_outline, width: patch.width * 2, children: [] };
+  const new_T = { type: 'T', shape: new_T_outline, width: patch.width * 2, children: [] };
   new_T.addChild = (T, geom) => new_T.children.push({ T, geom });
   new_T.addChild(patch.children[11].T, patch.children[11].geom);
 
@@ -268,27 +270,50 @@ function constructMetatiles(patch) {
 
 const toScreenMat = [1, 0, 0, 0, -1, 0];
 
-function collectHatTiles(meta, S, level, polygons) {
+function collectHatTiles(meta, S, level, tilesOut, supertileType = null) {
   if (level <= 0) return;
   for (const ch of meta.children) {
     const geom = ch.geom;
     const T = matMul(S, ch.T);
     if (geom.shape && geom.shape.length === 13) {
-      const screenVerts = geom.shape.map((p) => matVecMul(T, p));
-      polygons.push(screenVerts);
+      const vertices = geom.shape.map((p) => matVecMul(T, p));
+      let cx = 0;
+      let cy = 0;
+      for (const v of vertices) {
+        cx += v.x;
+        cy += v.y;
+      }
+      cx /= vertices.length;
+      cy /= vertices.length;
+      let maxR2 = 0;
+      for (const v of vertices) {
+        const dx = v.x - cx;
+        const dy = v.y - cy;
+        const r2 = dx * dx + dy * dy;
+        if (r2 > maxR2) maxR2 = r2;
+      }
+      const det = T[0] * T[4] - T[1] * T[3];
+      tilesOut.push({
+        id: tilesOut.length,
+        vertices,
+        centroid: { x: cx, y: cy },
+        radius: Math.sqrt(maxR2),
+        metatile: meta.type || 'H',
+        supertile: supertileType || meta.type || 'H',
+        reflected: det > 0,
+      });
     } else if (geom.children) {
-      collectHatTiles(geom, T, level - 1, polygons);
+      const nextSuper = supertileType || geom.type || meta.type;
+      collectHatTiles(geom, T, level - 1, tilesOut, nextSuper);
     }
   }
 }
 
 /**
- * Generate a patch of Einstein hat tiles at the given level.
- * Level 0 = 4 hats, Level 1 = 29*4 = 116 hats, Level 2 = ~464 hats, etc.
- * @param {number} level - Substitution level (0-2 recommended for performance)
- * @returns {Array<Array<{x,y}>>} Array of polygons, each polygon is array of vertices
+ * Generate enriched Einstein hat tiles with metatile types, centroids, and chirality.
+ * Level 0 = 4 hats, Level 1 = 76 hats, Level 2 = 460+ hats.
  */
-export function generateEinsteinPatch(level = 1) {
+export function generateEinsteinTiles(level = 2) {
   let tiles = [HInit(), TInit(), PInit(), FInit()];
 
   for (let i = 0; i < level; i++) {
@@ -296,8 +321,16 @@ export function generateEinsteinPatch(level = 1) {
     tiles = constructMetatiles(patch);
   }
 
-  const polygons = [];
-  // Python uses level = iterations + 1 (init level 1, then increments after each build)
-  collectHatTiles(tiles[0], toScreenMat, level + 1, polygons);
-  return polygons;
+  const out = [];
+  collectHatTiles(tiles[0], toScreenMat, level + 1, out, null);
+  return out;
+}
+
+/**
+ * Generate a patch of Einstein hat tiles at the given level.
+ * @param {number} level - Substitution level (0-2 recommended for performance)
+ * @returns {Array<Array<{x,y}>>} Array of polygons, each polygon is array of vertices
+ */
+export function generateEinsteinPatch(level = 1) {
+  return generateEinsteinTiles(level).map((t) => t.vertices);
 }

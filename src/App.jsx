@@ -1,7 +1,19 @@
-import React, { useState, useEffect, useRef } from "react";
-import { Link, Navigate, useLocation } from "react-router-dom";
-import { Github, Linkedin, Mail, FileText, ArrowUpRight, ArrowUp, ChevronDown, Sun, Moon } from "lucide-react";
-import { EinsteinTiling } from "./EinsteinTiling";
+import React, { useState, useEffect, useCallback } from "react";
+import { Link, NavLink, Navigate, useLocation } from "react-router-dom";
+import {
+  Github,
+  Linkedin,
+  Mail,
+  FileText,
+  ArrowUpRight,
+  ArrowUp,
+  ChevronDown,
+  Sun,
+  Moon,
+  Check,
+  X,
+} from "lucide-react";
+import { EinsteinTiling, EinsteinHatMark } from "./EinsteinTiling";
 
 const profile = {
   name: "Aiden Zhou",
@@ -101,6 +113,12 @@ const papers = [
     authors: [{ name: "Zhou, A.", me: true }],
     venue: "ICML 2026 Workshop on AI for Physics",
     venueHref: "https://ai4physics-workshop.github.io/",
+    bibtex: `@inproceedings{zhou2026adaptive,
+  title={Adaptive Interaction Graphs for Particle Simulation},
+  author={Zhou, Aiden},
+  booktitle={ICML 2026 Workshop on AI for Physics},
+  year={2026}
+}`,
   },
   {
     title: "Efficient Safety Benchmarking via Item Response Theory",
@@ -116,6 +134,12 @@ const papers = [
     ],
     venue: "ICML 2026 Workshop on Trustworthy AI for Good",
     venueHref: "https://trustworthy-ai-for-good.github.io/",
+    bibtex: `@inproceedings{spagliardi2026efficient,
+  title={Efficient Safety Benchmarking via Item Response Theory},
+  author={Spagliardi, F. and Silva, M. and Datta, A. and Zhou, Aiden and Bonagiri, Vamshi and Cruz, Diogo},
+  booktitle={ICML 2026 Workshop on Trustworthy AI for Good},
+  year={2026}
+}`,
   },
   {
     title: "From Tokens to Semantics: The Emergence and Stabilization of Polysemanticity in Language Models",
@@ -129,6 +153,12 @@ const papers = [
     ],
     venue: "NeurIPS 2025 Workshop on Mechanistic Interpretability",
     venueHref: "https://mechinterpworkshop.com/",
+    bibtex: `@inproceedings{limaye2025tokens,
+  title={From Tokens to Semantics: The Emergence and Stabilization of Polysemanticity in Language Models},
+  author={Limaye, S. and Ramesh, A. and Zhou, Aiden and others},
+  booktitle={NeurIPS 2025 Workshop on Mechanistic Interpretability},
+  year={2025}
+}`,
   },
 ];
 
@@ -154,7 +184,7 @@ const journalism = [
   },
   {
     title: "Reading Without Pride: Augustine's Childlike Conversion",
-    outlet: "Essay",
+    outlet: "essay",
     note: "",
     href: "https://poorvucenter.yale.edu/sites/default/files/2026-01/Zhou-DRST001.pdf",
   },
@@ -174,7 +204,7 @@ const education = {
   gpa: "3.93/4.0",
   years: "Aug. 2024 — May 2028",
   location: "New Haven, CT",
-  selectedCoursework: "Algorithms · Computational Vision · Deep Learning on Graph Structured Data · Advanced Linear Algebra · Analysis I / II · Discrete Math · Measure Theory ·",
+  selectedCoursework: "Algorithms · Computational Vision · Deep Learning on Graph Structured Data · Advanced Linear Algebra · Analysis I / II · Discrete Math · Measure Theory",
   directedStudies: "Directed Studies: Literature, Philosophy, Historical and Political Thought",
 };
 
@@ -183,16 +213,39 @@ const chessProfileUrl = "https://www.chess.com/member/karpovian123/";
 
 const chessBlurb =
   "I have represented Canada at four World Youth Chess Championships, achieving a top age group ranking of 6th in the world. I'm also a USCF National Master, placed 37th in the World Open, and 39th in the North American Open.";
+
 const navItems = [
-  ["news", "News"],
-  ["education", "Education"],
   ["experience", "Experience"],
   ["papers", "Papers"],
   ["writing", "Writing"],
   ["chess", "Chess"],
 ];
 
-function BackgroundArt() {
+const pageSubtitles = {
+  experience: "Research, industry, and teaching.",
+  papers: "Machine learning, AI safety, and interpretability.",
+  writing: "Journalism, essays, and poetry.",
+  chess: "Competitive chess, past and present.",
+};
+
+const ROUTE_ROTATION = {
+  home: 0,
+  experience: 30,
+  papers: 60,
+  writing: 90,
+  chess: 120,
+};
+
+function BackgroundArt({
+  theme,
+  routeKey,
+  inspectMode,
+  colorMode,
+  zoomAction,
+  onTileHover,
+  onStatsChange,
+  onViewChange,
+}) {
   return (
     <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
       <div
@@ -201,28 +254,35 @@ function BackgroundArt() {
           background: "linear-gradient(to bottom, var(--theme-bg) 0%, var(--theme-bg-alt) 100%)",
         }}
       />
-      <EinsteinTiling />
+      <EinsteinTiling
+        theme={theme}
+        routeKey={routeKey}
+        inspectMode={inspectMode}
+        colorMode={colorMode}
+        zoomAction={zoomAction}
+        onTileHover={onTileHover}
+        onStatsChange={onStatsChange}
+        onViewChange={onViewChange}
+      />
       <div
-        className="absolute inset-0"
+        className="absolute inset-0 transition-opacity duration-500"
         style={{
-          background: `radial-gradient(ellipse 80% 80% at 50% 50%, transparent 50%, var(--theme-vignette) 100%)`,
+          opacity: inspectMode ? 0.35 : 1,
+          background: "radial-gradient(ellipse 80% 80% at 50% 50%, transparent 52%, var(--theme-vignette) 100%)",
         }}
       />
     </div>
   );
 }
 
-function Section({ id, title, children, isActive, isVisible }) {
+function Section({ id, title, children }) {
   return (
-    <section
-      id={id}
-      className={`scroll-mt-24 pt-10 first:pt-12 transition-all duration-500 ${
-        isActive ? "border-l-2 border-theme-accent pl-6 -ml-6" : ""
-      } ${isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"}`}
-    >
-      <h2 className="mb-6 text-sm font-medium uppercase tracking-[0.25em] text-theme-text-dim">
-        {title}
-      </h2>
+    <section id={id} className="scroll-mt-24 pt-10 first:pt-8">
+      {title ? (
+        <h2 className="mb-5 font-mono text-[11px] font-medium uppercase tracking-[0.22em] text-theme-text-dim">
+          {title}
+        </h2>
+      ) : null}
       {children}
     </section>
   );
@@ -234,9 +294,9 @@ function InlineLink({ href, label, icon: Icon }) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="interactive inline-flex items-center gap-2 text-sm text-theme-text-muted transition-all duration-200 hover:text-theme-accent hover:scale-105"
+      className="interactive group inline-flex items-center gap-2 text-sm text-theme-text-muted transition-colors duration-200 hover:text-theme-accent"
     >
-      <Icon className="h-4 w-4" />
+      <Icon className="h-3.5 w-3.5 opacity-75 transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:opacity-100" />
       <span>{label}</span>
     </a>
   );
@@ -248,20 +308,22 @@ function TimelineItem({ kicker, title, body, bodyContent, href }) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="interactive group inline-flex items-center gap-1.5 text-lg font-medium text-theme-text transition-colors hover:text-theme-accent"
+      className="interactive group inline-flex items-center gap-1.5 text-[17px] font-medium text-theme-text transition-colors hover:text-theme-accent"
     >
       {title}
-      <ArrowUpRight className="h-4 w-4 opacity-60 group-hover:opacity-100" />
+      <ArrowUpRight className="h-4 w-4 opacity-55 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
     </a>
   ) : (
-    <h3 className="text-lg font-medium text-theme-text">{title}</h3>
+    <h3 className="text-[17px] font-medium text-theme-text">{title}</h3>
   );
   return (
-    <div className="grid gap-4 py-6 md:grid-cols-[120px_1fr] md:gap-8">
-      <p className="font-mono text-xs font-medium uppercase tracking-wider text-theme-text-dim whitespace-nowrap">{kicker}</p>
+    <div className="grid gap-3 py-7 md:grid-cols-[118px_1fr] md:gap-8">
+      <p className="pt-1 font-mono text-[11px] font-medium uppercase tracking-wider text-theme-text-dim whitespace-nowrap">
+        {kicker}
+      </p>
       <div>
         {titleEl}
-        <p className="mt-1.5 text-[15px] leading-relaxed text-theme-text-muted">{bodyContent ?? body}</p>
+        <p className="mt-2 text-[15px] leading-relaxed text-theme-text-muted">{bodyContent ?? body}</p>
       </div>
     </div>
   );
@@ -269,10 +331,17 @@ function TimelineItem({ kicker, title, body, bodyContent, href }) {
 
 function TextEntry({ overline, title, rightText, body, bodyContent, href, location }) {
   const rightColumn = (
-      <div className="flex flex-col items-end gap-1.5 text-right shrink-0">
-      <p className="font-mono text-xs font-medium uppercase tracking-wider text-theme-text-dim whitespace-nowrap">{rightText}</p>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-left shrink-0 md:flex-col md:items-end md:gap-1.5 md:text-right">
+      <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-theme-text-dim whitespace-nowrap">
+        {rightText}
+      </p>
       {location ? (
-        <span className="font-mono text-xs text-theme-text-dim whitespace-nowrap">{location}</span>
+        <>
+          <span className="font-mono text-[11px] text-theme-text-dim/50 md:hidden" aria-hidden="true">
+            ·
+          </span>
+          <span className="font-mono text-[11px] text-theme-text-dim/80 whitespace-nowrap">{location}</span>
+        </>
       ) : null}
     </div>
   );
@@ -283,34 +352,46 @@ function TextEntry({ overline, title, rightText, body, bodyContent, href, locati
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="interactive group inline-flex items-center gap-1.5 text-lg font-medium text-theme-text transition-colors hover:text-theme-accent"
+      className="interactive group inline-flex items-center gap-1.5 text-[17px] font-medium text-theme-text transition-colors hover:text-theme-accent"
     >
       {title}
-      <ArrowUpRight className="h-4 w-4 opacity-60 group-hover:opacity-100" />
+      <ArrowUpRight className="h-4 w-4 opacity-55 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
     </a>
   ) : (
     title
   );
 
   return (
-    <div className="grid gap-4 py-6 md:grid-cols-[1fr_120px] md:gap-8">
+    <div className="grid gap-3 py-7 md:grid-cols-[1fr_140px] md:gap-8">
       <div>
-        {overline ? <p className="mb-1 text-xs font-medium uppercase tracking-wider text-theme-text-dim">{overline}</p> : null}
-        <h3 className="text-lg font-medium text-theme-text">{titleEl}</h3>
-        <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-theme-text-muted">{bodyContent ?? body}</p>
+        {overline ? (
+          <p className="mb-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-theme-text-dim">
+            {overline}
+          </p>
+        ) : null}
+        <h3 className="text-[17px] font-medium text-theme-text">{titleEl}</h3>
+        <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-theme-text-muted">{bodyContent ?? body}</p>
       </div>
-      <div className="flex items-start justify-end md:pt-0.5">
-        {rightColumn}
-      </div>
+      <div className="flex items-start justify-start md:justify-end md:pt-1">{rightColumn}</div>
     </div>
   );
 }
 
-function PaperEntry({ title, href, year, authors, venue, venueHref }) {
+function PaperEntry({ title, href, year, authors, venue, venueHref, bibtex }) {
+  const [copied, setCopied] = useState(false);
+
+  const copyBibtex = () => {
+    if (!bibtex || !navigator.clipboard) return;
+    navigator.clipboard.writeText(bibtex).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    });
+  };
+
   return (
-    <div className="grid gap-4 py-6 md:grid-cols-[1fr_120px] md:gap-8">
+    <div className="grid gap-4 py-7 md:grid-cols-[1fr_92px] md:gap-8">
       <div>
-        <h3 className="text-lg font-medium text-theme-text">
+        <h3 className="text-[17px] font-medium leading-snug text-theme-text">
           <a
             href={href}
             target="_blank"
@@ -320,18 +401,17 @@ function PaperEntry({ title, href, year, authors, venue, venueHref }) {
             {title.slice(0, title.lastIndexOf(" "))}{" "}
             <span className="whitespace-nowrap">
               {title.slice(title.lastIndexOf(" ") + 1)}
-              <ArrowUpRight className="ml-1.5 inline-block h-4 w-4 -translate-y-0.5 opacity-60 group-hover:opacity-100" />
+              <ArrowUpRight className="ml-1.5 inline-block h-4 w-4 -translate-y-0.5 opacity-55 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-1 group-hover:opacity-100" />
             </span>
           </a>
         </h3>
-        <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-theme-text-dim italic">
+        <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-theme-text-dim italic">
           {authors.map((author, i) => (
             <span key={`${author.name}-${i}`}>
               {i > 0 ? ", " : null}
-              {author.me ? <strong>{author.name}</strong> : author.name}
+              {author.me ? <strong className="font-medium text-theme-text-muted">{author.name}</strong> : author.name}
             </span>
-          ))}
-          {" "}
+          ))}{" "}
           <a
             href={venueHref}
             target="_blank"
@@ -343,8 +423,26 @@ function PaperEntry({ title, href, year, authors, venue, venueHref }) {
           .
         </p>
       </div>
-      <div className="flex items-start justify-end md:pt-0.5">
-        <p className="font-mono text-xs font-medium uppercase tracking-wider text-theme-text-dim whitespace-nowrap">{year}</p>
+      <div className="flex items-center justify-between gap-3 md:flex-col md:items-end md:justify-start md:pt-1">
+        <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-theme-text-dim whitespace-nowrap">
+          {year}
+        </p>
+        {bibtex ? (
+          <button
+            type="button"
+            onClick={copyBibtex}
+            className="interactive inline-flex items-center gap-1 font-mono text-[11px] text-theme-text-dim transition-colors hover:text-theme-accent"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3 text-theme-accent" />
+                <span className="text-theme-accent">Copied</span>
+              </>
+            ) : (
+              <span>BibTeX</span>
+            )}
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -353,7 +451,7 @@ function PaperEntry({ title, href, year, authors, venue, venueHref }) {
 function ChessGameEmbed({ url }) {
   const [expanded, setExpanded] = useState(false);
   return (
-    <div className="mt-6 border border-theme-border rounded-lg overflow-hidden">
+    <div className="mt-8 border border-theme-border-subtle rounded-lg overflow-hidden transition-colors hover:border-theme-border">
       <button
         type="button"
         onClick={() => setExpanded((e) => !e)}
@@ -365,7 +463,7 @@ function ChessGameEmbed({ url }) {
         />
       </button>
       {expanded && (
-        <div className="border-t border-theme-border bg-theme-bg-alt/50">
+        <div className="border-t border-theme-border-subtle bg-theme-bg-alt/50">
           {url ? (
             <iframe
               src={url}
@@ -384,17 +482,145 @@ function ChessGameEmbed({ url }) {
   );
 }
 
+function TilingHud({
+  theme,
+  toggleTheme,
+  colorMode,
+  setColorMode,
+  hoveredTile,
+  stats,
+  viewInfo,
+  onZoom,
+  onClose,
+}) {
+  const ratio = stats.total ? ((stats.reflectedCount / stats.total) * 100).toFixed(1) : "0.0";
+
+  return (
+    <>
+      <div
+        data-tiling-hud
+        className="fixed top-6 left-6 right-6 z-30 flex items-start justify-between gap-4 pointer-events-none md:top-8 md:left-8 md:right-8"
+      >
+        <div className="space-y-1">
+          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-theme-text-muted">
+            Einstein Aperiodic Monotile
+          </p>
+          <p className="font-mono text-[11px] text-theme-text-dim">
+            {hoveredTile ? (
+              `Hat #${String(hoveredTile.id + 1).padStart(4, "0")} · ${hoveredTile.metatile}-metatile · ${
+                hoveredTile.reflected ? "reflected" : "standard"
+              }`
+            ) : (
+              <>
+                {viewInfo.visibleCount} hats in view · {ratio}% reflected
+                <span className="hidden sm:inline"> · drag to pan · scroll to zoom</span>
+              </>
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="interactive pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-theme-hud-border bg-theme-hud-bg px-3 py-1.5 font-mono text-[11px] text-theme-text-muted backdrop-blur-md transition-colors hover:text-theme-accent shrink-0"
+          aria-label="Exit tiling explorer"
+        >
+          <span>Esc</span>
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div
+        data-tiling-hud
+        className="fixed bottom-6 left-1/2 z-30 -translate-x-1/2 px-3 max-w-[calc(100vw-1.5rem)] md:bottom-8"
+      >
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-full border border-theme-hud-border bg-theme-hud-bg px-2.5 py-1.5 backdrop-blur-md shadow-sm">
+          <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Color mode">
+            {[
+              ["minimal", "Minimal"],
+              ["metatiles", "H·T·P·F"],
+              ["chirality", "Chiral"],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setColorMode(id)}
+                className={`interactive rounded-full px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                  colorMode === id
+                    ? "bg-theme-surface text-theme-accent font-medium"
+                    : "text-theme-text-dim hover:text-theme-text"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <span className="h-3.5 w-px bg-theme-border-subtle shrink-0" aria-hidden="true" />
+
+          <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Zoom controls">
+            <button
+              type="button"
+              onClick={() => onZoom("out")}
+              className="interactive rounded-full px-2 py-1 font-mono text-[12px] text-theme-text-dim transition-colors hover:text-theme-accent"
+              aria-label="Zoom out"
+              title="Zoom out (-)"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={() => onZoom("reset")}
+              className="interactive rounded-full px-2 py-1 font-mono text-[11px] tabular-nums text-theme-text-dim transition-colors hover:text-theme-accent"
+              title="Reset zoom and position (0)"
+            >
+              {viewInfo.zoomPct}%
+            </button>
+            <button
+              type="button"
+              onClick={() => onZoom("in")}
+              className="interactive rounded-full px-2 py-1 font-mono text-[12px] text-theme-text-dim transition-colors hover:text-theme-accent"
+              aria-label="Zoom in"
+              title="Zoom in (+)"
+            >
+              +
+            </button>
+          </div>
+
+          <span className="h-3.5 w-px bg-theme-border-subtle shrink-0" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="interactive rounded-full p-1.5 text-theme-text-dim transition-colors hover:text-theme-accent shrink-0"
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          >
+            {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
 const THEME_KEY = "personal-site-theme";
 
 export default function App() {
   const { pathname } = useLocation();
-  const sectionIds = navItems.map(([id]) => id);
+  const pageIds = navItems.map(([id]) => id);
   const only = pathname === "/" ? null : pathname.replace(/^\/|\/$/g, "");
-  const unknown = Boolean(only && !sectionIds.includes(only));
-  const show = (id) => !only || only === id;
-  const [activeSection, setActiveSection] = useState("news");
+  const unknown = Boolean(only && !pageIds.includes(only));
+  const routeKey = only && pageIds.includes(only) ? only : "home";
+  const show = (id) => (only ? only === id : id === "news" || id === "education");
+  const pageLabel = navItems.find(([id]) => id === only)?.[1];
+
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const [visibleSections, setVisibleSections] = useState({ news: true });
+  const [inspectMode, setInspectMode] = useState(false);
+  const [colorMode, setColorMode] = useState("metatiles");
+  const [zoomAction, setZoomAction] = useState(null);
+  const [hoveredTile, setHoveredTile] = useState(null);
+  const [tilingStats, setTilingStats] = useState({ total: 0, reflectedCount: 0 });
+  const [viewInfo, setViewInfo] = useState({ visibleCount: 0, zoomPct: 100 });
+
   const [theme, setTheme] = useState(() => {
     if (typeof window !== "undefined") {
       return localStorage.getItem(THEME_KEY) || "light";
@@ -409,8 +635,29 @@ export default function App() {
   };
 
   useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  const handleTileHover = useCallback((tile) => {
+    setHoveredTile(tile);
+  }, []);
+
+  const handleStatsChange = useCallback((stats) => {
+    setTilingStats(stats);
+  }, []);
+
+  const handleViewChange = useCallback((info) => {
+    setViewInfo(info);
+  }, []);
+
+  const triggerZoom = useCallback((type) => {
+    setZoomAction((prev) => ({ type, id: (prev?.id || 0) + 1 }));
+  }, []);
+
+  useEffect(() => {
     window.scrollTo(0, 0);
-  }, [pathname]);
+    document.title = pageLabel ? `${pageLabel} · ${profile.name}` : profile.name;
+  }, [pathname, pageLabel]);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -422,269 +669,358 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (only) return undefined;
-    const sectionIds = ["news", "education", "experience", "papers", "writing", "chess"];
-    const activeObserver = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) setActiveSection(entry.target.id);
-        });
-      },
-      { rootMargin: "-20% 0px -60% 0px", threshold: 0 }
-    );
-    const fadeObserver = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            setVisibleSections((prev) => ({ ...prev, [entry.target.id]: true }));
-          }
-        });
-      },
-      { rootMargin: "-20px 0px -40px 0px", threshold: 0 }
-    );
-    sectionIds.forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) {
-        activeObserver.observe(el);
-        fadeObserver.observe(el);
-      }
-    });
-    return () => {
-      activeObserver.disconnect();
-      fadeObserver.disconnect();
+    if (!inspectMode) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setInspectMode(false);
+      else if (e.key === "+" || e.key === "=") triggerZoom("in");
+      else if (e.key === "-" || e.key === "_") triggerZoom("out");
+      else if (e.key === "0" || e.key === "r" || e.key === "R") triggerZoom("reset");
     };
-  }, [only]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [inspectMode, triggerZoom]);
+
+  const openInspect = () => {
+    setInspectMode(true);
+  };
+
+  const closeInspect = () => {
+    setInspectMode(false);
+  };
 
   return (
-    <>
-      <style>{`
-        @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Poppins:wght@300;400;500;600;700&display=swap");
-      `}</style>
-      <div className="min-h-screen bg-theme-bg text-theme-text antialiased transition-colors duration-300 [font-family:'Poppins',Inter,ui-sans-serif,system-ui,-apple-system,sans-serif]" data-theme={theme}>
-        <BackgroundArt />
+    <div
+      className={`min-h-screen bg-theme-bg text-theme-text antialiased transition-colors duration-300 [font-family:'Poppins',Inter,ui-sans-serif,system-ui,-apple-system,sans-serif] ${
+        inspectMode ? "select-none touch-none cursor-grab" : ""
+      }`}
+      data-theme={theme}
+    >
+      <BackgroundArt
+        theme={theme}
+        routeKey={routeKey}
+        inspectMode={inspectMode}
+        colorMode={colorMode}
+        zoomAction={zoomAction}
+        onTileHover={handleTileHover}
+        onStatsChange={handleStatsChange}
+        onViewChange={handleViewChange}
+      />
 
-        <div className="relative mx-auto max-w-2xl px-6 py-16 md:max-w-[44rem] md:px-8 md:py-24">
-          <header className="pb-6">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <h1 className="text-4xl font-semibold tracking-tight text-theme-text md:text-5xl">
-                  <Link to="/" className="text-inherit">{profile.name}</Link>
+      {inspectMode ? (
+        <TilingHud
+          theme={theme}
+          toggleTheme={toggleTheme}
+          colorMode={colorMode}
+          setColorMode={setColorMode}
+          hoveredTile={hoveredTile}
+          stats={tilingStats}
+          viewInfo={viewInfo}
+          onZoom={triggerZoom}
+          onClose={closeInspect}
+        />
+      ) : null}
+
+      <div
+        className={`relative mx-auto max-w-2xl px-6 pt-10 pb-16 transition-all duration-300 md:max-w-[44rem] md:px-8 md:pt-14 md:pb-24 ${
+          inspectMode ? "pointer-events-none invisible scale-[0.99] opacity-0" : "opacity-100"
+        }`}
+        aria-hidden={inspectMode || undefined}
+        inert={inspectMode ? "" : undefined}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 sm:flex-nowrap">
+          <Link
+            to="/"
+            className="order-1 group inline-flex items-center gap-2.5 text-lg font-semibold tracking-tight text-theme-text transition-colors hover:text-theme-accent shrink-0"
+          >
+            <EinsteinHatMark
+              className="h-4 w-4 text-theme-accent transition-transform duration-500 ease-out group-hover:scale-110"
+              rotation={ROUTE_ROTATION[routeKey] ?? 0}
+            />
+            <span>{profile.name}</span>
+          </Link>
+          <div className="order-2 flex items-center gap-0.5 sm:order-3 sm:pl-1 shrink-0">
+            <button
+              type="button"
+              onClick={openInspect}
+              className="interactive rounded-full p-2 text-theme-text-dim transition-colors hover:text-theme-accent"
+              title="Inspect Einstein tiling"
+              aria-label="Inspect Einstein tiling"
+            >
+              <EinsteinHatMark className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="interactive -mr-2 rounded-full p-2 text-theme-text-dim transition-colors hover:text-theme-accent"
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+          <nav className="order-3 flex w-full items-center gap-x-6 gap-y-2 text-sm sm:order-2 sm:ml-auto sm:w-auto">
+            {navItems.map(([href, label]) => (
+              <NavLink
+                key={href}
+                to={`/${href}`}
+                className={({ isActive }) =>
+                  `interactive relative py-1 transition-colors duration-200 hover:text-theme-accent ${
+                    isActive
+                      ? "text-theme-text after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:bg-theme-accent"
+                      : "text-theme-text-dim"
+                  }`
+                }
+              >
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+        </div>
+
+        <div key={pathname} className="animate-page-enter">
+          <header className="pt-16 pb-12 md:pt-24 md:pb-14">
+            {only ? (
+              <>
+                <h1 className="text-4xl font-semibold tracking-tight text-theme-text md:text-[2.75rem] md:leading-tight">
+                  {pageLabel}
                 </h1>
-                <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-theme-text-muted">
+                <p className="mt-4 text-[15px] leading-relaxed text-theme-text-muted">
+                  {pageSubtitles[only]}
+                </p>
+              </>
+            ) : (
+              <>
+                <h1 className="text-4xl font-semibold tracking-tight text-theme-text md:text-[2.75rem] md:leading-tight">
+                  Hi, I'm Aiden.
+                </h1>
+                <p className="mt-5 max-w-xl text-[15px] leading-[1.75] text-theme-text-muted">
                   I'm a junior at Yale studying Computer Science and Mathematics. I'm drawn to the intersection of theory and practice — from analysis, algorithms, and foundational machine learning to AI safety and computational neuroscience. I aim to develop scalable systems that serve the public interest. Beyond that, I write, play chess competitively, and tutor math.
                 </p>
-                <p className="mt-4 text-xs font-medium uppercase tracking-wider text-theme-text-dim">
+                <p className="mt-5 font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-theme-text-dim">
                   {profile.location}
                 </p>
-                <div className="mt-8 flex flex-wrap gap-6">
+                <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3">
                   {profile.links.map((link) => (
                     <InlineLink key={link.label} {...link} />
                   ))}
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="interactive shrink-0 rounded-full p-2 text-theme-text-dim transition-colors hover:text-theme-accent"
-                aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              >
-                {theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-              </button>
-            </div>
-
-            <nav className="mt-10 flex flex-wrap gap-x-8 gap-y-2 border-t border-theme-border pt-8 text-sm">
-              {navItems.map(([href, label]) => (
-                <Link
-                  key={href}
-                  to={`/${href}`}
-                  className="interactive text-theme-text-dim transition-all duration-200 hover:text-theme-accent hover:scale-105"
-                >
-                  {label}
-                </Link>
-              ))}
-            </nav>
+              </>
+            )}
           </header>
 
-          <main className="border-t border-theme-border pt-4 pb-24 md:pt-6">
+          <main className="border-t border-theme-border-subtle pt-4 pb-24 md:pt-6">
             {unknown ? <Navigate to="/" replace /> : null}
-            {show("news") && <Section
-              id="news"
-              title="Recent News"
-              isActive={!only && activeSection === "news"}
-              isVisible={only ? true : visibleSections.news}>
-              <div className="divide-y divide-theme-border">
-                {recentNews.map((item) => (
-                  <TimelineItem
-                    key={`${item.date}-${item.title}`}
-                    kicker={item.date}
-                    title={item.title}
-                    body={item.body}
-                    bodyContent={item.bodyContent}
-                    href={item.href}
-                  />
-                ))}
-              </div>
-            </Section>}
+            {show("news") && (
+              <Section id="news" title="Recent News">
+                <div className="divide-y divide-theme-border-subtle">
+                  {recentNews.map((item) => (
+                    <TimelineItem
+                      key={`${item.date}-${item.title}`}
+                      kicker={item.date}
+                      title={item.title}
+                      body={item.body}
+                      bodyContent={item.bodyContent}
+                      href={item.href}
+                    />
+                  ))}
+                </div>
+              </Section>
+            )}
 
-            {show("education") && <Section
-              id="education"
-              title="Education"
-              isActive={!only && activeSection === "education"}
-              isVisible={only ? true : visibleSections.education}>
-              <div className="divide-y divide-theme-border">
-                <div className="grid gap-4 py-6 md:grid-cols-[1fr_120px] md:gap-8">
-                  <div>
-                    <p className="text-[15px] font-medium text-theme-text">{education.institution}</p>
-                    <p className="mt-1.5 text-[15px] leading-relaxed text-theme-text-muted">{education.degree} · GPA: {education.gpa}</p>
+            {show("education") && (
+              <Section id="education" title="Education">
+                <div className="divide-y divide-theme-border-subtle">
+                  <div className="grid gap-3 py-7 md:grid-cols-[1fr_140px] md:gap-8">
+                    <div>
+                      <p className="text-[17px] font-medium text-theme-text">{education.institution}</p>
+                      <p className="mt-2 text-[15px] leading-relaxed text-theme-text-muted">
+                        {education.degree} · GPA: {education.gpa}
+                      </p>
+                    </div>
+                    <div className="flex items-start justify-start md:justify-end md:pt-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-left shrink-0 md:flex-col md:items-end md:gap-1.5 md:text-right">
+                        <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-theme-text-dim whitespace-nowrap">
+                          {education.years}
+                        </p>
+                        <span className="font-mono text-[11px] text-theme-text-dim/50 md:hidden" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="font-mono text-[11px] text-theme-text-dim/80 whitespace-nowrap">
+                          {education.location}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex items-start justify-end md:pt-0.5">
-                    <div className="flex flex-col items-end gap-1.5 text-right shrink-0">
-                      <p className="font-mono text-xs font-medium uppercase tracking-wider text-theme-text-dim whitespace-nowrap">{education.years}</p>
-                      <span className="font-mono text-xs text-theme-text-dim whitespace-nowrap">{education.location}</span>
+                  <div className="py-7">
+                    <p className="mb-2 font-mono text-[11px] font-medium uppercase tracking-wider text-theme-text-dim">
+                      Selected coursework
+                    </p>
+                    <p className="text-[15px] leading-relaxed text-theme-text-muted">
+                      {education.selectedCoursework}
+                      <br />
+                      {education.directedStudies}
+                    </p>
+                  </div>
+                </div>
+              </Section>
+            )}
+
+            {show("experience") && (
+              <Section id="experience" title={only ? null : "Experience"}>
+                <div className="divide-y divide-theme-border-subtle">
+                  {experience.map((item) => (
+                    <TextEntry
+                      key={`${item.org}-${item.role}`}
+                      overline={item.org}
+                      title={item.role}
+                      rightText={item.period}
+                      body={item.summary}
+                      bodyContent={item.summaryContent}
+                      href={item.href}
+                      location={item.location}
+                    />
+                  ))}
+                </div>
+              </Section>
+            )}
+
+            {show("papers") && (
+              <Section id="papers" title={only ? null : "Papers"}>
+                <div className="divide-y divide-theme-border-subtle">
+                  {papers.map((paper) => (
+                    <PaperEntry key={paper.title} {...paper} />
+                  ))}
+                </div>
+              </Section>
+            )}
+
+            {show("writing") && (
+              <Section id="writing" title={only ? null : "Writing"}>
+                <div className="space-y-10">
+                  <div>
+                    <p className="mb-5 text-[15px] leading-[1.75] text-theme-text-muted">
+                      I was a student journalist on the managing boards of two Yale publications. As Data Editor on the{" "}
+                      <a
+                        href="https://yaledailynews.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-theme-accent-muted hover:text-theme-accent transition-colors"
+                      >
+                        Yale Daily News
+                      </a>
+                      , I pitched data-driven stories and built interactive tools and graphics for the newsroom. I was also Features Editor and Senior Staff Writer at the{" "}
+                      <a
+                        href="https://www.yalescientific.org"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-theme-accent-muted hover:text-theme-accent transition-colors"
+                      >
+                        Yale Scientific Magazine
+                      </a>
+                      .
+                    </p>
+                    <p className="mb-8 text-[15px] leading-[1.75] text-theme-text-muted">
+                      Beyond that, my poetry and essays have been selected for awards, including the Comet anthology and Yale's Poorvu Center Writing Contest. Below is a selection of my favorite reporting and creative work.
+                    </p>
+                    <div className="divide-y divide-theme-border-subtle border-t border-theme-border-subtle">
+                      {journalism.map((piece) => {
+                        const splitIdx = piece.title.lastIndexOf(" ");
+                        const head = splitIdx > 0 ? piece.title.slice(0, splitIdx) + " " : "";
+                        const tail = splitIdx > 0 ? piece.title.slice(splitIdx + 1) : piece.title;
+                        return (
+                          <a
+                            key={piece.title + piece.outlet}
+                            href={piece.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="interactive group flex items-baseline gap-4 py-4"
+                          >
+                            <span className="w-16 font-mono text-[11px] font-medium uppercase tracking-wider text-theme-text-dim shrink-0">
+                              {piece.outlet}
+                            </span>
+                            <span className="flex-1 min-w-0 text-[15px] leading-snug text-theme-text group-hover:text-theme-accent transition-colors">
+                              {head}
+                              <span className="whitespace-nowrap">
+                                {tail}
+                                <ArrowUpRight className="ml-1.5 inline-block h-3.5 w-3.5 -translate-y-0.5 opacity-45 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-1 group-hover:opacity-100" />
+                              </span>
+                              {piece.sidenote ? (
+                                <span className="ml-1.5 font-mono text-[11px] text-theme-text-dim">({piece.sidenote})</span>
+                              ) : null}
+                            </span>
+                          </a>
+                        );
+                      })}
+                      {poetry.map((piece) => {
+                        const splitIdx = piece.title.lastIndexOf(" ");
+                        const head = splitIdx > 0 ? piece.title.slice(0, splitIdx) + " " : "";
+                        const tail = splitIdx > 0 ? piece.title.slice(splitIdx + 1) : piece.title;
+                        return (
+                          <a
+                            key={piece.title}
+                            href={piece.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="interactive group flex items-baseline gap-4 py-4"
+                          >
+                            <span className="w-16 font-mono text-[11px] font-medium uppercase tracking-wider text-theme-text-dim shrink-0">
+                              poem
+                            </span>
+                            <span className="flex-1 min-w-0 text-[15px] leading-snug text-theme-text group-hover:text-theme-accent transition-colors">
+                              {head}
+                              <span className="whitespace-nowrap">
+                                {tail}
+                                <ArrowUpRight className="ml-1.5 inline-block h-3.5 w-3.5 -translate-y-0.5 opacity-45 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-1 group-hover:opacity-100" />
+                              </span>
+                            </span>
+                          </a>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
-                <div className="py-6">
-                  <p className="mb-1 text-[11px] font-medium uppercase tracking-wider text-theme-text-dim">Selected coursework</p>
-                  <p className="text-[15px] leading-relaxed text-theme-text-muted">
-                    {education.selectedCoursework}
-                    <br />
-                    {education.directedStudies}
-                  </p>
-                </div>
-              </div>
-            </Section>}
+              </Section>
+            )}
 
-            {show("experience") && <Section
-              id="experience"
-              title="Experience"
-              isActive={!only && activeSection === "experience"}
-              isVisible={only ? true : visibleSections.experience}>
-              <div className="divide-y divide-theme-border">
-                {experience.map((item) => (
-                  <TextEntry
-                    key={`${item.org}-${item.role}`}
-                    overline={item.org}
-                    title={item.role}
-                    rightText={item.period}
-                    body={item.summary}
-                    bodyContent={item.summaryContent}
-                    href={item.href}
-                    location={item.location}
-                  />
-                ))}
-              </div>
-            </Section>}
-
-            {show("papers") && <Section
-              id="papers"
-              title="Papers"
-              isActive={!only && activeSection === "papers"}
-              isVisible={only ? true : visibleSections.papers}>
-              <div className="divide-y divide-theme-border">
-                {papers.map((paper) => (
-                  <PaperEntry key={paper.title} {...paper} />
-                ))}
-              </div>
-            </Section>}
-
-            {show("writing") && <Section
-              id="writing"
-              title="Writing"
-              isActive={!only && activeSection === "writing"}
-              isVisible={only ? true : visibleSections.writing}>
-              <div className="space-y-10">
-                <div>
-                  <p className="mb-6 text-[15px] leading-relaxed text-theme-text-muted">
-                    I was a student journalist on the managing boards of two Yale publications. As Data Editor on the{" "}
+            {show("chess") && (
+              <Section id="chess" title={only ? null : "Chess"}>
+                <div className="space-y-5">
+                  <p className="text-[15px] leading-[1.75] text-theme-text-muted">{chessBlurb}</p>
+                  <p className="text-[15px] leading-[1.75] text-theme-text-muted">
+                    I try to stay active on{" "}
                     <a
-                      href="https://yaledailynews.com"
+                      href={chessProfileUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-theme-accent-muted hover:text-theme-accent transition-colors"
                     >
-                      Yale Daily News
-                    </a>
-                    , I pitched data-driven stories and built interactive tools and graphics for the newsroom. I was also Features Editor and Senior Staff Writer at the{" "}
-                    <a
-                      href="https://www.yalescientific.org"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-theme-accent-muted hover:text-theme-accent transition-colors"
-                    >
-                      Yale Scientific Magazine
-                    </a>
-                    .
+                      chess.com
+                    </a>{" "}
+                    — send me a friend request!
                   </p>
-                  <p className="mb-6 text-[15px] leading-relaxed text-theme-text-muted">
-                    Beyond that, my poetry and essays have been selected for awards, including the Comet anthology and Yale's Poorvu Center Writing Contest. Below is a selection of my favorite reporting and creative work.
-                  </p>
-                  <div className="mt-6 space-y-3">
-                  {journalism.map((piece) => (
-                    <a
-                      key={piece.title + piece.outlet}
-                      href={piece.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="interactive flex items-baseline gap-2 group"
-                    >
-                      <span className="text-xs font-medium uppercase tracking-wider text-theme-text-dim shrink-0">{piece.outlet}</span>
-                      <span className="flex-1 min-w-0 inline-flex items-baseline gap-1.5">
-                        <span className="text-[15px] text-theme-text-muted group-hover:text-theme-accent transition-colors">{piece.title}</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 opacity-50 group-hover:opacity-100 shrink-0" />
-                        {piece.sidenote ? (
-                          <span className="ml-1 text-xs text-theme-text-dim">({piece.sidenote})</span>
-                        ) : null}
-                      </span>
-                    </a>
-                  ))}
-                  {poetry.filter((piece) => piece.title && piece.href && piece.href !== "#" && !piece.title.toLowerCase().includes("add poem")).map((piece) => (
-                    <a
-                      key={piece.title}
-                      href={piece.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="interactive flex items-baseline gap-2 group"
-                    >
-                      <span className="text-xs font-medium uppercase tracking-wider text-theme-text-dim shrink-0">poem</span>
-                      <span className="inline-flex items-baseline gap-1.5">
-                        <span className="text-[15px] text-theme-text-muted group-hover:text-theme-accent transition-colors">{piece.title}</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 opacity-50 group-hover:opacity-100 shrink-0" />
-                      </span>
-                    </a>
-                  ))}
-                  </div>
+                  <ChessGameEmbed url={chessEmbedUrl} />
                 </div>
-              </div>
-            </Section>}
-
-            {show("chess") && <Section
-              id="chess"
-              title="Chess"
-              isActive={!only && activeSection === "chess"}
-              isVisible={only ? true : visibleSections.chess}>
-              <div className="space-y-4">
-                <p className="text-[15px] leading-relaxed text-theme-text-muted">{chessBlurb}</p>
-                <p className="text-[15px] leading-relaxed text-theme-text-muted">
-                  I try to stay active on{" "}
-                  <a
-                    href={chessProfileUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-theme-accent-muted hover:text-theme-accent transition-colors"
-                  >
-                    chess.com
-                  </a>
-                  {" "}— send me a friend request!
-                </p>
-                <ChessGameEmbed url={chessEmbedUrl} />
-              </div>
-            </Section>}
+              </Section>
+            )}
           </main>
+        </div>
 
-          <footer className="pt-6 pb-8 border-t border-theme-border space-y-4">
-            <div className="flex items-center justify-between">
-              <p className="text-xs text-theme-text-dim">© {new Date().getFullYear()}</p>
+        <footer className="pt-6 pb-8 border-t border-theme-border-subtle space-y-3">
+          <div className="flex items-center justify-between gap-4">
+            <p className="font-mono text-[11px] text-theme-text-dim">© {new Date().getFullYear()} {profile.name}</p>
+            <div className="flex items-center gap-5">
+              <button
+                type="button"
+                onClick={openInspect}
+                className="interactive inline-flex items-center gap-1.5 font-mono text-[11px] text-theme-text-dim transition-colors hover:text-theme-accent"
+              >
+                <EinsteinHatMark className="h-3 w-3 text-theme-accent" />
+                <span>Explore tiling</span>
+              </button>
               {showBackToTop && (
                 <a
                   href="#"
@@ -692,28 +1028,28 @@ export default function App() {
                     e.preventDefault();
                     window.scrollTo({ top: 0, behavior: "smooth" });
                   }}
-                  className="interactive inline-flex items-center gap-1.5 text-xs text-theme-text-dim transition hover:text-theme-text-muted hover:scale-105"
+                  className="interactive inline-flex items-center gap-1 font-mono text-[11px] text-theme-text-dim transition-colors hover:text-theme-text-muted"
                 >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                  Back to top
+                  <ArrowUp className="h-3 w-3" />
+                  <span>Top</span>
                 </a>
               )}
             </div>
-            <p className="text-xs text-theme-text-dim">
-              Made with React, Vite, and Tailwind CSS. Background: an aperiodic{" "}
-              <a
-                href="https://en.wikipedia.org/wiki/Einstein_problem"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-theme-accent-muted hover:text-theme-accent transition-colors"
-              >
-                Einstein tiling
-              </a>
-              .
-            </p>
-          </footer>
-        </div>
+          </div>
+          <p className="text-xs text-theme-text-dim">
+            Background: an interactive aperiodic{" "}
+            <a
+              href="https://en.wikipedia.org/wiki/Einstein_problem"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-theme-accent-muted hover:text-theme-accent transition-colors"
+            >
+              Einstein tiling
+            </a>{" "}
+            — move your cursor or click anywhere.
+          </p>
+        </footer>
       </div>
-    </>
+    </div>
   );
 }
