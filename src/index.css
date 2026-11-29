@@ -2,66 +2,86 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Dark theme (default) */
+/* Dark theme */
 :root {
-  --theme-bg: #0a0a0d;
-  --theme-bg-alt: #0d0d11;
-  --theme-text: #ffffff;
-  --theme-text-muted: rgba(255, 255, 255, 0.72);
-  --theme-text-dim: rgba(255, 255, 255, 0.48);
-  --theme-accent: rgb(34, 211, 238);
-  --theme-accent-muted: rgba(34, 211, 238, 0.82);
-  --theme-border: rgba(34, 211, 238, 0.16);
+  --theme-bg: #09090b;
+  --theme-bg-alt: #0c0c0f;
+  --theme-bg-wash: rgba(9, 9, 11, 0.78);
+  --theme-text: #f4f4f5;
+  --theme-text-muted: #a1a1aa;
+  --theme-text-dim: #71717a;
+  --theme-accent: #38bdf8;
+  --theme-accent-muted: #7dd3fc;
+  --theme-border: rgba(56, 189, 248, 0.24);
   --theme-border-subtle: rgba(255, 255, 255, 0.08);
-  --theme-surface: rgba(34, 211, 238, 0.11);
-  --theme-hud-bg: rgba(12, 12, 16, 0.78);
-  --theme-hud-border: rgba(34, 211, 238, 0.22);
+  --theme-surface: rgba(255, 255, 255, 0.06);
+  --theme-surface-hover: rgba(255, 255, 255, 0.045);
+  --theme-hud-bg: rgba(12, 12, 15, 0.82);
+  --theme-hud-border: rgba(255, 255, 255, 0.12);
   --theme-vignette: rgba(0, 0, 0, 0.42);
 }
 
 /* Light theme */
 [data-theme="light"] {
-  --theme-bg: #f5f0e8;
-  --theme-bg-alt: #ebe5dc;
-  --theme-text: #1a1a1a;
-  --theme-text-muted: #4a4a4a;
-  --theme-text-dim: #706b63;
-  --theme-accent: #0891b2;
-  --theme-accent-muted: #0e7490;
-  --theme-border: rgba(8, 145, 178, 0.22);
-  --theme-border-subtle: rgba(26, 26, 26, 0.09);
-  --theme-surface: rgba(8, 145, 178, 0.09);
-  --theme-hud-bg: rgba(245, 240, 232, 0.84);
-  --theme-hud-border: rgba(8, 145, 178, 0.26);
-  --theme-vignette: rgba(0, 0, 0, 0.045);
+  --theme-bg: #f8f7f4;
+  --theme-bg-alt: #f2f0eb;
+  --theme-bg-wash: rgba(248, 247, 244, 0.82);
+  --theme-text: #111111;
+  --theme-text-muted: #4b4b4f;
+  --theme-text-dim: #7c7c82;
+  --theme-accent: #0284c7;
+  --theme-accent-muted: #0369a1;
+  --theme-border: rgba(2, 132, 199, 0.24);
+  --theme-border-subtle: rgba(17, 17, 17, 0.085);
+  --theme-surface: rgba(17, 17, 17, 0.055);
+  --theme-surface-hover: rgba(17, 17, 17, 0.038);
+  --theme-hud-bg: rgba(248, 247, 244, 0.86);
+  --theme-hud-border: rgba(17, 17, 17, 0.11);
+  --theme-vignette: rgba(17, 17, 17, 0.035);
 }
 
 @layer base {
   html {
     scroll-behavior: smooth;
     background-color: var(--theme-bg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
     background-color: var(--theme-bg);
+    color: var(--theme-text);
   }
 
   ::selection {
-    background-color: rgba(34, 211, 238, 0.24);
+    background-color: rgba(56, 189, 248, 0.24);
     color: inherit;
   }
 
   [data-theme="light"] ::selection {
-    background-color: rgba(8, 145, 178, 0.22);
+    background-color: rgba(2, 132, 199, 0.16);
     color: inherit;
   }
 }
 
-/* Subtle route entrance */
+.text-link {
+  color: var(--theme-text);
+  text-decoration: underline;
+  text-decoration-color: var(--theme-border-subtle);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  transition: color 0.16s ease, text-decoration-color 0.16s ease;
+}
+
+.text-link:hover {
+  color: var(--theme-accent);
+  text-decoration-color: var(--theme-accent);
+}
+
 @keyframes page-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -70,7 +90,7 @@
 }
 
 .animate-page-enter {
-  animation: page-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: page-enter 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -79,7 +99,6 @@
   }
 }
 
-/* Cursor for interactive elements */
 .interactive {
   cursor: pointer;
 }

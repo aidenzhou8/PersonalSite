@@ -11,16 +11,16 @@ const ROUTE_CAMERA = {
 
 const METATILE_COLORS = {
   light: {
-    H: [8, 145, 178],
-    P: [176, 118, 56],
-    F: [79, 109, 154],
-    T: [45, 138, 112],
+    H: [2, 132, 199],
+    P: [180, 112, 48],
+    F: [71, 85, 105],
+    T: [15, 118, 110],
   },
   dark: {
-    H: [34, 211, 238],
-    P: [240, 176, 96],
-    F: [129, 161, 214],
-    T: [74, 196, 158],
+    H: [56, 189, 248],
+    P: [245, 178, 92],
+    F: [148, 163, 184],
+    T: [45, 212, 191],
   },
 };
 
@@ -361,8 +361,8 @@ export function EinsteinTiling({
       const hoverRadius2 = hoverRadius * hoverRadius;
 
       const isLight = curTheme === "light";
-      const accentRGB = isLight ? [8, 145, 178] : [34, 211, 238];
-      const mutedRGB = isLight ? [26, 26, 26] : [255, 255, 255];
+      const accentRGB = isLight ? [2, 132, 199] : [56, 189, 248];
+      const mutedRGB = isLight ? [17, 17, 17] : [244, 244, 245];
       const metaPalette = METATILE_COLORS[isLight ? "light" : "dark"];
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

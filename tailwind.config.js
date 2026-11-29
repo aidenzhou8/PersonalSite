@@ -7,7 +7,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        mono: ["'IBM Plex Mono'", "ui-monospace", "monospace"],
+        sans: ["'Geist'", "Inter", "ui-sans-serif", "system-ui", "-apple-system", "sans-serif"],
+        mono: ["'Geist Mono'", "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
       colors: {
         theme: {
@@ -21,6 +22,7 @@ export default {
           border: "var(--theme-border)",
           "border-subtle": "var(--theme-border-subtle)",
           surface: "var(--theme-surface)",
+          "surface-hover": "var(--theme-surface-hover)",
           "hud-bg": "var(--theme-hud-bg)",
           "hud-border": "var(--theme-hud-border)",
         },
@@ -28,4 +30,4 @@ export default {
     },
   },
   plugins: [],
-}
+};
