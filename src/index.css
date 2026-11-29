@@ -102,3 +102,152 @@
 .interactive {
   cursor: pointer;
 }
+
+/* Markdown + KaTeX post typography */
+.prose-post {
+  font-size: 15.5px;
+  line-height: 1.78;
+  color: var(--theme-text-muted);
+}
+
+.prose-post > * + * {
+  margin-top: 1.25em;
+}
+
+.prose-post h2 {
+  margin-top: 2.25em;
+  margin-bottom: 0.6em;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--theme-text);
+}
+
+.prose-post h3 {
+  margin-top: 1.75em;
+  margin-bottom: 0.45em;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--theme-text);
+}
+
+.prose-post strong {
+  font-weight: 600;
+  color: var(--theme-text);
+}
+
+.prose-post a {
+  color: var(--theme-text);
+  text-decoration: underline;
+  text-decoration-color: var(--theme-border-subtle);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  transition: color 0.16s ease, text-decoration-color 0.16s ease;
+}
+
+.prose-post a:hover {
+  color: var(--theme-accent);
+  text-decoration-color: var(--theme-accent);
+}
+
+.prose-post ul,
+.prose-post ol {
+  padding-left: 1.35em;
+}
+
+.prose-post ul {
+  list-style-type: disc;
+}
+
+.prose-post ol {
+  list-style-type: decimal;
+}
+
+.prose-post li + li {
+  margin-top: 0.4em;
+}
+
+.prose-post blockquote {
+  border-left: 2px solid var(--theme-border);
+  padding-left: 1rem;
+  color: var(--theme-text-dim);
+}
+
+.prose-post code {
+  font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86em;
+  background-color: var(--theme-surface);
+  color: var(--theme-text);
+  padding: 0.15em 0.38em;
+  border-radius: 0.35rem;
+}
+
+.prose-post pre {
+  overflow-x: auto;
+  border: 1px solid var(--theme-border-subtle);
+  background-color: var(--theme-bg-alt);
+  border-radius: 0.75rem;
+  padding: 1rem 1.15rem;
+  line-height: 1.6;
+}
+
+.prose-post pre code {
+  background-color: transparent;
+  padding: 0;
+  font-size: 13px;
+}
+
+.prose-post hr {
+  border: 0;
+  border-top: 1px solid var(--theme-border-subtle);
+  margin: 2rem 0;
+}
+
+.prose-post .math-block {
+  overflow-x: auto;
+  padding: 0.65rem 0;
+  color: var(--theme-text);
+}
+
+.prose-post .katex {
+  font-size: 1.04em;
+  color: var(--theme-text);
+}
+
+/* Hairline range slider for Tile(a, b) continuum */
+.morph-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 2px;
+  border-radius: 9999px;
+  background: var(--theme-border-subtle);
+  outline: none;
+  cursor: pointer;
+}
+
+.morph-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: var(--theme-accent);
+  border: 2px solid var(--theme-bg);
+  box-shadow: 0 0 0 1px var(--theme-border);
+  transition: transform 0.12s ease;
+}
+
+.morph-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
+
+.morph-slider::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: var(--theme-accent);
+  border: 2px solid var(--theme-bg);
+  box-shadow: 0 0 0 1px var(--theme-border);
+  transition: transform 0.12s ease;
+}

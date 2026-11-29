@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import React, { Suspense, lazy, useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { Link, NavLink, Navigate, useLocation } from "react-router-dom";
 import {
   Github,
@@ -12,8 +12,14 @@ import {
   Moon,
   Check,
   X,
+  RotateCcw,
+  Flag,
 } from "lucide-react";
 import { EinsteinTiling, EinsteinHatMark } from "./EinsteinTiling";
+import { SWEEPER_PRESETS } from "./aperiodicSweeper";
+import { publishedPosts, getPostBySlug } from "./posts";
+
+const PostView = lazy(() => import("./PostView"));
 
 const profile = {
   name: "Aiden Zhou",
@@ -45,7 +51,7 @@ const experience = [
   {
     org: "Yale / Math Department",
     role: "Teaching Assistant",
-    period: "Aug 2025 – Present",
+    period: "Aug 2025 – May 2026",
     location: "New Haven, CT",
     summary:
       "Lead office hours, workshops, and 1-on-1 tutoring for Calculus I/II and Real Analysis, supporting 100+ students in mastering proofs, core concepts, and computational techniques.",
@@ -242,10 +248,20 @@ function BackgroundArt({
   routeKey,
   inspectMode,
   colorMode,
+  morph,
+  showSupertiles,
+  labUnlocked,
+  secretSeed,
+  sweeperActive,
+  sweeperConfig,
+  flagMode,
   zoomAction,
   onTileHover,
   onStatsChange,
   onViewChange,
+  onSecretPulse,
+  onLabUnlock,
+  onSweeperChange,
 }) {
   return (
     <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
@@ -260,10 +276,20 @@ function BackgroundArt({
         routeKey={routeKey}
         inspectMode={inspectMode}
         colorMode={colorMode}
+        morph={morph}
+        showSupertiles={showSupertiles}
+        labUnlocked={labUnlocked}
+        secretSeed={secretSeed}
+        sweeperActive={sweeperActive}
+        sweeperConfig={sweeperConfig}
+        flagMode={flagMode}
         zoomAction={zoomAction}
         onTileHover={onTileHover}
         onStatsChange={onStatsChange}
         onViewChange={onViewChange}
+        onSecretPulse={onSecretPulse}
+        onLabUnlock={onLabUnlock}
+        onSweeperChange={onSweeperChange}
       />
       <div
         className="absolute inset-0 transition-opacity duration-500"
@@ -510,11 +536,66 @@ function ChessGameEmbed({ url }) {
   );
 }
 
+const HAT_MORPH = 1 / 3;
+
+const MORPH_PRESETS = [
+  { id: "chevron", label: "Chevron", t: 0, formula: "Tile(0, 1)" },
+  { id: "hat", label: "Hat", t: HAT_MORPH, formula: "Tile(1, √3)" },
+  { id: "equilateral", label: "1,1", t: 0.5, formula: "Tile(1, 1)" },
+  { id: "turtle", label: "Turtle", t: 2 / 3, formula: "Tile(√3, 1)" },
+  { id: "comet", label: "Comet", t: 1, formula: "Tile(1, 0)" },
+];
+
+function describeMorph(t) {
+  for (const p of MORPH_PRESETS) {
+    if (Math.abs(t - p.t) < 0.012) {
+      return `${p.label === "1,1" ? "Equilateral" : p.label} · ${p.formula}`;
+    }
+  }
+  const theta = t * (Math.PI / 2);
+  const a = (2 * Math.sin(theta)).toFixed(2);
+  const b = (2 * Math.cos(theta)).toFixed(2);
+  return `Tile(${a}, ${b})`;
+}
+
+const SONAR_META = {
+  cold: { label: "cold · try elsewhere", dot: "bg-zinc-400" },
+  warmer: { label: "warmer", dot: "bg-blue-400" },
+  warm: { label: "warm · getting close", dot: "bg-sky-400" },
+  burning: { label: "burning · right nearby", dot: "bg-amber-400" },
+};
+
+function formatTimer(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
 function TilingHud({
   theme,
   toggleTheme,
   colorMode,
   setColorMode,
+  morph,
+  setMorph,
+  showSupertiles,
+  setShowSupertiles,
+  labUnlocked,
+  justUnlocked,
+  sonarHint,
+  sweeperActive,
+  sweeperConfig,
+  sweeperState,
+  sweeperElapsed,
+  sweeperBest,
+  flagMode,
+  setFlagMode,
+  onStartSweeper,
+  onExitSweeper,
+  onNewSweeperBoard,
+  onChangeSweeperPreset,
+  onRelock,
   hoveredTile,
   stats,
   viewInfo,
@@ -522,6 +603,10 @@ function TilingHud({
   onClose,
 }) {
   const ratio = stats.total ? ((stats.reflectedCount / stats.total) * 100).toFixed(1) : "0.0";
+  const morphLabel = describeMorph(morph);
+  const sonarInfo = sonarHint ? SONAR_META[sonarHint.tier] : null;
+  const minesLeft = sweeperState ? sweeperState.mineTotal - sweeperState.flagCount : 0;
+  const presetBest = sweeperState ? sweeperBest[sweeperState.presetId] : null;
 
   return (
     <>
@@ -529,61 +614,234 @@ function TilingHud({
         data-tiling-hud
         className="fixed top-6 left-6 right-6 z-30 flex items-start justify-between gap-4 pointer-events-none md:top-8 md:left-8 md:right-8"
       >
-        <div className="space-y-1">
+        <div className="pointer-events-auto space-y-0.5 rounded-2xl border border-theme-hud-border bg-theme-hud-bg px-3.5 py-2 backdrop-blur-md shadow-sm max-w-[calc(100vw-11rem)]">
           <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-theme-text-muted">
-            Einstein Aperiodic Monotile
+            {sweeperActive ? (
+              <>
+                Aperiodic Sweeper
+                {sweeperState ? (
+                  <span className="ml-2 text-theme-accent">· {sweeperState.tileCount} tiles</span>
+                ) : null}
+              </>
+            ) : (
+              <>
+                Einstein Aperiodic Monotile
+                {labUnlocked && <span className="ml-2 text-theme-accent">· X-Ray Lab</span>}
+              </>
+            )}
           </p>
-          <p className="font-mono text-[11px] text-theme-text-dim">
-            {hoveredTile ? (
-              `Hat #${String(hoveredTile.id + 1).padStart(4, "0")} · ${hoveredTile.metatile}-metatile · ${
-                hoveredTile.reflected ? "reflected" : "standard"
-              }`
+          <p className="font-mono text-[11px] text-theme-text-dim truncate">
+            {sweeperActive && sweeperState ? (
+              sweeperState.status === "won" ? (
+                <span className="text-theme-accent">
+                  Cleared in {formatTimer(sweeperElapsed)}
+                  {presetBest != null ? ` · best ${formatTimer(presetBest)}` : ""}
+                  <span className="hidden sm:inline"> · press N for a fresh aperiodic patch</span>
+                </span>
+              ) : sweeperState.status === "lost" ? (
+                <span className="text-rose-500 dark:text-rose-400">
+                  Hit a mine · {sweeperState.revealedCount}/{sweeperState.safeTotal} cleared
+                  <span className="hidden sm:inline"> · press N to try a new patch</span>
+                </span>
+              ) : (
+                <>
+                  <span className="text-theme-text-muted tabular-nums">
+                    {minesLeft} {minesLeft === 1 ? "mine" : "mines"} · {formatTimer(sweeperElapsed)}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {" "}
+                    · right-click or F to flag · click number to chord
+                  </span>
+                </>
+              )
+            ) : justUnlocked ? (
+              <span className="text-theme-accent">
+                Found the hidden reflected hat — X-Ray Lab &amp; Tile(a, b) continuum unlocked.
+              </span>
+            ) : !labUnlocked && sonarInfo ? (
+              <span className="inline-flex items-center gap-2">
+                <span className={`inline-block h-1.5 w-1.5 rounded-full ${sonarInfo.dot}`} />
+                <span className="text-theme-text-muted">{sonarInfo.label}</span>
+                <span>· click tiles to search</span>
+              </span>
+            ) : hoveredTile ? (
+              labUnlocked ? (
+                `Tile #${String(hoveredTile.id + 1).padStart(4, "0")} · ${hoveredTile.metatile}-metatile · L1 ${
+                  hoveredTile.supertile
+                }-supertile · ${hoveredTile.reflected ? "reflected" : "standard"}`
+              ) : (
+                `Hat #${String(hoveredTile.id + 1).padStart(4, "0")} · ${hoveredTile.metatile}-metatile · ${
+                  hoveredTile.reflected ? "reflected" : "standard"
+                }`
+              )
+            ) : labUnlocked ? (
+              <>
+                {viewInfo.visibleCount} tiles · {morphLabel} · {ratio}% reflected (1/φ⁴)
+              </>
             ) : (
               <>
                 {viewInfo.visibleCount} hats in view · {ratio}% reflected
-                <span className="hidden sm:inline"> · drag to pan · scroll to zoom</span>
+                <span className="hidden sm:inline"> · drag to pan · scroll to zoom · click tiles to search</span>
               </>
             )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="interactive pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-theme-hud-border bg-theme-hud-bg px-3 py-1.5 font-mono text-[11px] text-theme-text-muted backdrop-blur-md transition-colors hover:text-theme-accent shrink-0"
-          aria-label="Exit tiling explorer"
-        >
-          <span>Esc</span>
-          <X className="h-3.5 w-3.5" />
-        </button>
+
+        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          {sweeperActive && (
+            <button
+              type="button"
+              onClick={onExitSweeper}
+              className="interactive inline-flex items-center gap-1.5 rounded-full border border-theme-hud-border bg-theme-hud-bg px-3 py-1.5 font-mono text-[11px] text-theme-text-muted backdrop-blur-md transition-colors hover:text-theme-accent"
+            >
+              Lab
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="interactive inline-flex items-center gap-1.5 rounded-full border border-theme-hud-border bg-theme-hud-bg px-3 py-1.5 font-mono text-[11px] text-theme-text-muted backdrop-blur-md transition-colors hover:text-theme-accent"
+            aria-label="Exit tiling explorer"
+          >
+            <span>Esc</span>
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       <div
         data-tiling-hud
-        className="fixed bottom-6 left-1/2 z-30 -translate-x-1/2 px-3 max-w-[calc(100vw-1.5rem)] md:bottom-8"
+        className="fixed bottom-6 left-1/2 z-30 -translate-x-1/2 px-3 max-w-[calc(100vw-1.5rem)] flex flex-col items-center gap-2 md:bottom-8"
       >
+        {labUnlocked && (
+          <div className="flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-theme-hud-border bg-theme-hud-bg px-3.5 py-1.5 backdrop-blur-md shadow-sm">
+            <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Tile shape presets">
+              {MORPH_PRESETS.map((preset) => {
+                const active = Math.abs(morph - preset.t) < 0.012;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setMorph(preset.t)}
+                    className={`interactive rounded-full px-2 py-0.5 font-mono text-[10.5px] transition-colors ${
+                      active
+                        ? "bg-theme-surface text-theme-accent font-medium"
+                        : "text-theme-text-dim hover:text-theme-text"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.002"
+              value={morph}
+              onChange={(e) => setMorph(parseFloat(e.target.value))}
+              aria-label="Morph tiling from Chevron through Hat and Turtle to Comet"
+              className="morph-slider w-28 sm:w-36 shrink-0"
+            />
+          </div>
+        )}
+
         <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-full border border-theme-hud-border bg-theme-hud-bg px-2.5 py-1.5 backdrop-blur-md shadow-sm">
-          <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Color mode">
-            {[
-              ["minimal", "Minimal"],
-              ["metatiles", "H·T·P·F"],
-              ["chirality", "Chiral"],
-            ].map(([id, label]) => (
+          {labUnlocked && sweeperActive ? (
+            <>
+              <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Board size">
+                {SWEEPER_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onChangeSweeperPreset(p.id)}
+                    className={`interactive rounded-full px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                      sweeperConfig.presetId === p.id
+                        ? "bg-theme-surface text-theme-accent font-medium"
+                        : "text-theme-text-dim hover:text-theme-text"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <span className="h-3.5 w-px bg-theme-border-subtle shrink-0" aria-hidden="true" />
+
               <button
-                key={id}
                 type="button"
-                onClick={() => setColorMode(id)}
-                className={`interactive rounded-full px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                  colorMode === id
+                onClick={() => setFlagMode((v) => !v)}
+                aria-pressed={flagMode}
+                className={`interactive inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono text-[11px] transition-colors shrink-0 ${
+                  flagMode
+                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-medium"
+                    : "text-theme-text-dim hover:text-theme-text"
+                }`}
+              >
+                <Flag className="h-3 w-3" />
+                <span>Flag</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onNewSweeperBoard}
+                className="interactive rounded-full px-2.5 py-1 font-mono text-[11px] text-theme-text-dim transition-colors hover:text-theme-accent shrink-0"
+              >
+                New
+              </button>
+
+              <span className="h-3.5 w-px bg-theme-border-subtle shrink-0" aria-hidden="true" />
+            </>
+          ) : labUnlocked ? (
+            <>
+              <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Color mode">
+                {[
+                  ["minimal", "Minimal"],
+                  ["metatiles", "H·T·P·F"],
+                  ["chirality", "Reflected"],
+                ].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setColorMode(id)}
+                    className={`interactive rounded-full px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                      colorMode === id
+                        ? "bg-theme-surface text-theme-accent font-medium"
+                        : "text-theme-text-dim hover:text-theme-text"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <span className="h-3.5 w-px bg-theme-border-subtle shrink-0" aria-hidden="true" />
+
+              <button
+                type="button"
+                onClick={() => setShowSupertiles((v) => !v)}
+                aria-pressed={showSupertiles}
+                className={`interactive rounded-full px-2.5 py-1 font-mono text-[11px] transition-colors shrink-0 ${
+                  showSupertiles
                     ? "bg-theme-surface text-theme-accent font-medium"
                     : "text-theme-text-dim hover:text-theme-text"
                 }`}
               >
-                {label}
+                Supertiles
               </button>
-            ))}
-          </div>
 
-          <span className="h-3.5 w-px bg-theme-border-subtle shrink-0" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={onStartSweeper}
+                className="interactive rounded-full px-2.5 py-1 font-mono text-[11px] text-theme-text-dim transition-colors hover:bg-theme-surface hover:text-theme-accent shrink-0"
+              >
+                Sweeper
+              </button>
+
+              <span className="h-3.5 w-px bg-theme-border-subtle shrink-0" aria-hidden="true" />
+            </>
+          ) : null}
 
           <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Zoom controls">
             <button
@@ -622,6 +880,17 @@ function TilingHud({
           >
             {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
+
+          {labUnlocked && !sweeperActive && (
+            <button
+              type="button"
+              onClick={onRelock}
+              className="interactive rounded-full p-1.5 text-theme-text-dim transition-colors hover:text-theme-accent shrink-0"
+              aria-label="Hide lab and pick a new hidden tile"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </>
@@ -629,24 +898,60 @@ function TilingHud({
 }
 
 const THEME_KEY = "personal-site-theme";
+const LAB_KEY = "personal-site-tiling-lab";
+const SWEEPER_BEST_KEY = "personal-site-sweeper-best";
 
 export default function App() {
   const { pathname } = useLocation();
   const pageIds = navItems.map(([id]) => id);
-  const only = pathname === "/" ? null : pathname.replace(/^\/|\/$/g, "");
-  const unknown = Boolean(only && !pageIds.includes(only));
+  const segments = pathname.replace(/^\/|\/$/g, "").split("/").filter(Boolean);
+  const only = segments[0] || null;
+  const postSlug = only === "writing" && segments.length === 2 ? segments[1] : null;
+  const activePost = postSlug ? getPostBySlug(postSlug) : null;
+  const unknown = Boolean(
+    (only && !pageIds.includes(only)) ||
+      (segments.length > 1 && !postSlug)
+  );
   const routeKey = only && pageIds.includes(only) ? only : "home";
-  const show = (id) => Boolean(only && only === id);
+  const show = (id) => Boolean(only && only === id && !postSlug);
   const pageLabel = navItems.find(([id]) => id === only)?.[1];
 
   const [scrolled, setScrolled] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [inspectMode, setInspectMode] = useState(false);
   const [colorMode, setColorMode] = useState("metatiles");
+  const [morph, setMorph] = useState(HAT_MORPH);
+  const [showSupertiles, setShowSupertiles] = useState(false);
+  const [labUnlocked, setLabUnlocked] = useState(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem(LAB_KEY) === "1";
+    }
+    return false;
+  });
+  const [secretSeed, setSecretSeed] = useState(() => Math.floor(Math.random() * 1000));
+  const [sonarHint, setSonarHint] = useState(null);
+  const [justUnlocked, setJustUnlocked] = useState(false);
+  const [sweeperActive, setSweeperActive] = useState(false);
+  const [sweeperConfig, setSweeperConfig] = useState({ presetId: "standard", seed: 0 });
+  const [flagMode, setFlagMode] = useState(false);
+  const [sweeperState, setSweeperState] = useState(null);
+  const [sweeperElapsed, setSweeperElapsed] = useState(0);
+  const [sweeperBest, setSweeperBest] = useState(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return JSON.parse(localStorage.getItem(SWEEPER_BEST_KEY) || "{}");
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  });
   const [zoomAction, setZoomAction] = useState(null);
   const [hoveredTile, setHoveredTile] = useState(null);
   const [tilingStats, setTilingStats] = useState({ total: 0, reflectedCount: 0 });
   const [viewInfo, setViewInfo] = useState({ visibleCount: 0, zoomPct: 100 });
+  const unlockTimerRef = useRef(null);
+  const sonarTimerRef = useRef(null);
 
   const [theme, setTheme] = useState(() => {
     if (typeof window !== "undefined") {
@@ -681,10 +986,117 @@ export default function App() {
     setZoomAction((prev) => ({ type, id: (prev?.id || 0) + 1 }));
   }, []);
 
+  const handleSecretPulse = useCallback((pulse) => {
+    setSonarHint(pulse);
+    if (sonarTimerRef.current) clearTimeout(sonarTimerRef.current);
+    sonarTimerRef.current = setTimeout(() => setSonarHint(null), 4500);
+  }, []);
+
+  const handleLabUnlock = useCallback(() => {
+    setLabUnlocked(true);
+    setSonarHint(null);
+    setJustUnlocked(true);
+    setColorMode("metatiles");
+    try {
+      localStorage.setItem(LAB_KEY, "1");
+    } catch {
+      // ignore storage failures
+    }
+    if (unlockTimerRef.current) clearTimeout(unlockTimerRef.current);
+    unlockTimerRef.current = setTimeout(() => setJustUnlocked(false), 5000);
+  }, []);
+
+  const handleRelock = useCallback(() => {
+    setLabUnlocked(false);
+    setJustUnlocked(false);
+    setSonarHint(null);
+    setSweeperActive(false);
+    setFlagMode(false);
+    setMorph(HAT_MORPH);
+    setShowSupertiles(false);
+    setSecretSeed((s) => s + 1 + Math.floor(Math.random() * 11));
+    try {
+      localStorage.removeItem(LAB_KEY);
+    } catch {
+      // ignore storage failures
+    }
+  }, []);
+
+  const handleStartSweeper = useCallback(() => {
+    setSweeperActive(true);
+    setFlagMode(false);
+    setSweeperElapsed(0);
+  }, []);
+
+  const handleExitSweeper = useCallback(() => {
+    setSweeperActive(false);
+    setFlagMode(false);
+  }, []);
+
+  const handleNewSweeperBoard = useCallback(() => {
+    setFlagMode(false);
+    setSweeperElapsed(0);
+    setSweeperConfig((prev) => ({ ...prev, seed: prev.seed + 1 }));
+  }, []);
+
+  const handleChangeSweeperPreset = useCallback((presetId) => {
+    setFlagMode(false);
+    setSweeperElapsed(0);
+    setSweeperConfig((prev) => ({ presetId, seed: prev.presetId === presetId ? prev.seed + 1 : 0 }));
+  }, []);
+
+  const handleSweeperChange = useCallback((nextState) => {
+    setSweeperState(nextState);
+    if (!nextState || nextState.status === "ready") {
+      setSweeperElapsed(0);
+      return;
+    }
+    if (nextState.startedAt && nextState.finishedAt) {
+      const secs = Math.max(1, Math.round((nextState.finishedAt - nextState.startedAt) / 1000));
+      setSweeperElapsed(secs);
+      if (nextState.status === "won") {
+        setSweeperBest((prev) => {
+          const curBest = prev[nextState.presetId];
+          if (curBest != null && curBest <= secs) return prev;
+          const updated = { ...prev, [nextState.presetId]: secs };
+          try {
+            localStorage.setItem(SWEEPER_BEST_KEY, JSON.stringify(updated));
+          } catch {
+            // ignore storage failures
+          }
+          return updated;
+        });
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sweeperActive || !sweeperState || sweeperState.status !== "playing" || !sweeperState.startedAt) {
+      return undefined;
+    }
+    const tick = () => {
+      setSweeperElapsed(Math.floor((performance.now() - sweeperState.startedAt) / 1000));
+    };
+    tick();
+    const id = setInterval(tick, 250);
+    return () => clearInterval(id);
+  }, [sweeperActive, sweeperState]);
+
+  useEffect(() => {
+    return () => {
+      if (unlockTimerRef.current) clearTimeout(unlockTimerRef.current);
+      if (sonarTimerRef.current) clearTimeout(sonarTimerRef.current);
+    };
+  }, []);
+
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = pageLabel ? `${pageLabel} · ${profile.name}` : profile.name;
-  }, [pathname, pageLabel]);
+    if (activePost) {
+      document.title = `${activePost.title} · ${profile.name}`;
+    } else {
+      document.title = pageLabel ? `${pageLabel} · ${profile.name}` : profile.name;
+    }
+  }, [pathname, pageLabel, activePost]);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -701,20 +1113,42 @@ export default function App() {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (e) => {
-      if (e.key === "Escape") setInspectMode(false);
-      else if (e.key === "+" || e.key === "=") triggerZoom("in");
-      else if (e.key === "-" || e.key === "_") triggerZoom("out");
-      else if (e.key === "0" || e.key === "r" || e.key === "R") triggerZoom("reset");
+      if (e.key === "Escape") {
+        setSweeperActive(false);
+        setInspectMode(false);
+      } else if (e.key === "+" || e.key === "=") {
+        triggerZoom("in");
+      } else if (e.key === "-" || e.key === "_") {
+        triggerZoom("out");
+      } else if (e.key === "0") {
+        triggerZoom("reset");
+        if (!sweeperActive) setMorph(HAT_MORPH);
+      } else if (labUnlocked && sweeperActive) {
+        if (e.key === "f" || e.key === "F") setFlagMode((v) => !v);
+        else if (e.key === "n" || e.key === "N") handleNewSweeperBoard();
+        else if (e.key === "[") setMorph((m) => Math.max(0, +(m - 0.05).toFixed(3)));
+        else if (e.key === "]") setMorph((m) => Math.min(1, +(m + 0.05).toFixed(3)));
+      } else if (labUnlocked) {
+        if (e.key === "1") setColorMode("minimal");
+        else if (e.key === "2" || e.key === "m" || e.key === "M") setColorMode("metatiles");
+        else if (e.key === "3" || e.key === "r" || e.key === "R") setColorMode("chirality");
+        else if (e.key === "s" || e.key === "S") setShowSupertiles((v) => !v);
+        else if (e.key === "[") setMorph((m) => Math.max(0, +(m - 0.05).toFixed(3)));
+        else if (e.key === "]") setMorph((m) => Math.min(1, +(m + 0.05).toFixed(3)));
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [inspectMode, triggerZoom]);
+  }, [inspectMode, labUnlocked, sweeperActive, triggerZoom, handleNewSweeperBoard]);
 
   const openInspect = () => setInspectMode(true);
-  const closeInspect = () => setInspectMode(false);
+  const closeInspect = () => {
+    setSweeperActive(false);
+    setInspectMode(false);
+  };
 
   const allWriting = [
     ...journalism.map((piece) => ({ ...piece, kind: piece.outlet })),
@@ -733,10 +1167,20 @@ export default function App() {
         routeKey={routeKey}
         inspectMode={inspectMode}
         colorMode={colorMode}
+        morph={morph}
+        showSupertiles={showSupertiles}
+        labUnlocked={labUnlocked}
+        secretSeed={secretSeed}
+        sweeperActive={sweeperActive}
+        sweeperConfig={sweeperConfig}
+        flagMode={flagMode}
         zoomAction={zoomAction}
         onTileHover={handleTileHover}
         onStatsChange={handleStatsChange}
         onViewChange={handleViewChange}
+        onSecretPulse={handleSecretPulse}
+        onLabUnlock={handleLabUnlock}
+        onSweeperChange={handleSweeperChange}
       />
 
       {inspectMode ? (
@@ -745,6 +1189,25 @@ export default function App() {
           toggleTheme={toggleTheme}
           colorMode={colorMode}
           setColorMode={setColorMode}
+          morph={morph}
+          setMorph={setMorph}
+          showSupertiles={showSupertiles}
+          setShowSupertiles={setShowSupertiles}
+          labUnlocked={labUnlocked}
+          justUnlocked={justUnlocked}
+          sonarHint={sonarHint}
+          sweeperActive={sweeperActive}
+          sweeperConfig={sweeperConfig}
+          sweeperState={sweeperState}
+          sweeperElapsed={sweeperElapsed}
+          sweeperBest={sweeperBest}
+          flagMode={flagMode}
+          setFlagMode={setFlagMode}
+          onStartSweeper={handleStartSweeper}
+          onExitSweeper={handleExitSweeper}
+          onNewSweeperBoard={handleNewSweeperBoard}
+          onChangeSweeperPreset={handleChangeSweeperPreset}
+          onRelock={handleRelock}
           hoveredTile={hoveredTile}
           stats={tilingStats}
           viewInfo={viewInfo}
@@ -772,54 +1235,64 @@ export default function App() {
 
         <div className="mx-auto flex w-full max-w-[42rem] flex-1 flex-col px-6 pb-12 md:px-8 md:pb-16">
           <div key={pathname} className={`animate-page-enter flex-1 ${only ? "" : "flex flex-col justify-center"}`}>
-          <div className={only ? "pt-12 pb-8 md:pt-16 md:pb-10" : "py-16 md:py-24"}>
-            {only ? (
-              <h1 className="text-[32px] font-semibold leading-tight tracking-[-0.03em] text-theme-text md:text-[36px]">
-                {pageLabel}
-              </h1>
+            {postSlug ? (
+              activePost ? (
+                <Suspense fallback={<div className="pt-14 pb-20" />}>
+                  <PostView post={activePost} />
+                </Suspense>
+              ) : (
+                <Navigate to="/writing" replace />
+              )
             ) : (
               <>
-                <h1 className="text-[32px] font-semibold leading-tight tracking-[-0.03em] text-theme-text md:text-[38px]">
-                  Hi, I’m Aiden.
-                </h1>
-                <div className="mt-4 space-y-3.5 text-[15.5px] leading-[1.72] text-theme-text-muted">
-                  <p>
-                    I study CS and Math at Yale. Right now, I’m on leave at{" "}
-                    <a
-                      href="https://cohere.com/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-link"
-                    >
-                      Cohere
-                    </a>{" "}
-                    as a Member of Technical Staff, working on post-training and RL infrastructure. Alongside core research and engineering, my team focuses on making AI that supports the public interest of Canada.
-                  </p>
-                  <p>
-                    More broadly, I’m interested in pure math and theoretical approaches to machine learning, along with AI safety and computational neuroscience. In my free time, I run, write, and play chess.
-                  </p>
+                <div className={only ? "pt-12 pb-8 md:pt-16 md:pb-10" : "py-16 md:py-24"}>
+                  {only ? (
+                    <h1 className="text-[32px] font-semibold leading-tight tracking-[-0.03em] text-theme-text md:text-[36px]">
+                      {pageLabel}
+                    </h1>
+                  ) : (
+                    <>
+                      <h1 className="text-[32px] font-semibold leading-tight tracking-[-0.03em] text-theme-text md:text-[38px]">
+                        Hi, I’m Aiden.
+                      </h1>
+                      <div className="mt-4 space-y-3.5 text-[15.5px] leading-[1.72] text-theme-text-muted">
+                        <p>
+                          I study CS and Math at Yale. Right now, I’m on leave at{" "}
+                          <a
+                            href="https://cohere.com/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-link"
+                          >
+                            Cohere
+                          </a>{" "}
+                          as a Member of Technical Staff, working on post-training and RL infrastructure. Alongside core research and engineering, my team focuses on making AI that supports the public interest of Canada.
+                        </p>
+                        <p>
+                          More broadly, I’m interested in pure math and theoretical approaches to machine learning, along with AI safety and computational neuroscience. In my free time, I run, write, and play chess.
+                        </p>
+                      </div>
+                      <div className="mt-6 flex flex-wrap items-center gap-2">
+                        {profile.links.map(({ label, href, icon: Icon }) => (
+                          <a
+                            key={label}
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="interactive group inline-flex items-center gap-1.5 rounded-full border border-theme-border-subtle bg-theme-bg/60 px-3 py-1.5 text-[13px] font-medium text-theme-text-muted backdrop-blur-sm transition-colors duration-150 hover:border-theme-hud-border hover:bg-theme-surface hover:text-theme-text"
+                          >
+                            <Icon className="h-3.5 w-3.5 text-theme-text-dim transition-colors group-hover:text-theme-accent" />
+                            <span>{label}</span>
+                          </a>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
-                <div className="mt-6 flex flex-wrap items-center gap-2">
-                  {profile.links.map(({ label, href, icon: Icon }) => (
-                    <a
-                      key={label}
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="interactive group inline-flex items-center gap-1.5 rounded-full border border-theme-border-subtle bg-theme-bg/60 px-3 py-1.5 text-[13px] font-medium text-theme-text-muted backdrop-blur-sm transition-colors duration-150 hover:border-theme-hud-border hover:bg-theme-surface hover:text-theme-text"
-                    >
-                      <Icon className="h-3.5 w-3.5 text-theme-text-dim transition-colors group-hover:text-theme-accent" />
-                      <span>{label}</span>
-                    </a>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
 
-          {only ? (
-            <main className="space-y-12 pb-20">
-              {unknown ? <Navigate to="/" replace /> : null}
+                {only ? (
+                  <main className="space-y-12 pb-20">
+                    {unknown ? <Navigate to="/" replace /> : null}
 
               {show("experience") && (
                 <>
@@ -902,9 +1375,38 @@ export default function App() {
               </section>
             )}
 
-            {show("writing") && (
-              <section id="writing" className="border-t border-theme-border-subtle pt-8 space-y-8">
-                <div className="space-y-4 text-[15px] leading-[1.72] text-theme-text-muted">
+                {show("writing") && (
+                  <section id="writing" className="border-t border-theme-border-subtle pt-8 space-y-8">
+                    {publishedPosts.length > 0 && (
+                      <div className="space-y-1">
+                        <SectionHeading>Notes</SectionHeading>
+                        {publishedPosts.map((post) => (
+                          <Link
+                            key={post.slug}
+                            to={`/writing/${post.slug}`}
+                            className="interactive group -mx-3.5 block rounded-xl px-3.5 py-3.5 transition-colors duration-150 hover:bg-theme-surface-hover"
+                          >
+                            <div className="flex items-baseline justify-between gap-4">
+                              <span className="text-[15.5px] font-medium leading-snug tracking-[-0.01em] text-theme-text transition-colors group-hover:text-theme-accent">
+                                {post.title}
+                              </span>
+                              {post.date ? (
+                                <span className="font-mono text-[11.5px] text-theme-text-dim shrink-0">
+                                  {post.date}
+                                </span>
+                              ) : null}
+                            </div>
+                            {post.summary ? (
+                              <p className="mt-1.5 text-[13.5px] leading-relaxed text-theme-text-dim">
+                                {post.summary}
+                              </p>
+                            ) : null}
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className={publishedPosts.length > 0 ? "border-t border-theme-border-subtle pt-8 space-y-4 text-[15px] leading-[1.72] text-theme-text-muted" : "space-y-4 text-[15px] leading-[1.72] text-theme-text-muted"}>
                   <p>
                     I was a student journalist on the managing boards of two Yale publications. As Data Editor on the{" "}
                     <a
@@ -971,29 +1473,31 @@ export default function App() {
               </section>
             )}
 
-              {show("chess") && (
-                <section id="chess" className="border-t border-theme-border-subtle pt-8">
-                  <div className="space-y-4 text-[15px] leading-[1.72] text-theme-text-muted">
-                    <p>{chessBlurb}</p>
-                    <p>
-                      I try to stay active on{" "}
-                      <a
-                        href={chessProfileUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-link"
-                      >
-                        chess.com
-                      </a>{" "}
-                      — send me a friend request!
-                    </p>
-                  </div>
-                  <ChessGameEmbed url={chessEmbedUrl} />
-                </section>
-              )}
-            </main>
-          ) : null}
-        </div>
+                {show("chess") && (
+                  <section id="chess" className="border-t border-theme-border-subtle pt-8">
+                    <div className="space-y-4 text-[15px] leading-[1.72] text-theme-text-muted">
+                      <p>{chessBlurb}</p>
+                      <p>
+                        I try to stay active on{" "}
+                        <a
+                          href={chessProfileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-link"
+                        >
+                          chess.com
+                        </a>{" "}
+                        — send me a friend request!
+                      </p>
+                    </div>
+                    <ChessGameEmbed url={chessEmbedUrl} />
+                  </section>
+                )}
+                  </main>
+                ) : null}
+              </>
+            )}
+          </div>
 
           <footer className="mt-auto border-t border-theme-border-subtle pt-6">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[12.5px] text-theme-text-dim">

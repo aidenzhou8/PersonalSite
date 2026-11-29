@@ -270,7 +270,31 @@ function constructMetatiles(patch) {
 
 const toScreenMat = [1, 0, 0, 0, -1, 0];
 
-function collectHatTiles(meta, S, level, tilesOut, supertileType = null) {
+const HAT_EDGES = [
+  ['b', 210, 1], ['a', 300, 1], ['a', 0, 2], ['a', 60, 1],
+  ['b', 330, 1], ['b', 30, 1], ['a', 120, 1], ['a', 180, 1],
+  ['b', 90, 1], ['b', 150, 1], ['a', 240, 1], ['a', 180, 1], ['b', 270, 1],
+];
+
+const LOCAL_A = [{ x: 0, y: 0 }];
+const LOCAL_B = [{ x: 0, y: 0 }];
+for (let i = 0; i < HAT_EDGES.length - 1; i++) {
+  const [type, deg, mult] = HAT_EDGES[i];
+  const rad = (deg * PI) / 180;
+  const dx = mult * Math.cos(rad);
+  const dy = mult * Math.sin(rad);
+  LOCAL_A.push(type === 'a' ? { x: LOCAL_A[i].x + dx, y: LOCAL_A[i].y + dy } : { ...LOCAL_A[i] });
+  LOCAL_B.push(type === 'b' ? { x: LOCAL_B[i].x + dx, y: LOCAL_B[i].y + dy } : { ...LOCAL_B[i] });
+}
+
+const SQRT3 = Math.sqrt(3);
+const CANON_U1X = LOCAL_A[1].x + SQRT3 * LOCAL_B[1].x;
+const CANON_U1Y = LOCAL_A[1].y + SQRT3 * LOCAL_B[1].y;
+const CANON_U2X = LOCAL_A[2].x + SQRT3 * LOCAL_B[2].x;
+const CANON_U2Y = LOCAL_A[2].y + SQRT3 * LOCAL_B[2].y;
+const CANON_DET_U = CANON_U1X * CANON_U2Y - CANON_U2X * CANON_U1Y;
+
+function collectHatTiles(meta, S, level, tilesOut, ctxState, supertileType = null, supertileId = -1) {
   if (level <= 0) return;
   for (const ch of meta.children) {
     const geom = ch.geom;
@@ -300,11 +324,18 @@ function collectHatTiles(meta, S, level, tilesOut, supertileType = null) {
         radius: Math.sqrt(maxR2),
         metatile: meta.type || 'H',
         supertile: supertileType || meta.type || 'H',
+        supertileId,
         reflected: det > 0,
       });
     } else if (geom.children) {
-      const nextSuper = supertileType || geom.type || meta.type;
-      collectHatTiles(geom, T, level - 1, tilesOut, nextSuper);
+      let nextSuperType = supertileType;
+      let nextSuperId = supertileId;
+      // level === 3 means child `geom` is an L1 supertile (contains ~4-29 hats)
+      if (level === 3) {
+        nextSuperType = geom.type || meta.type || 'H';
+        nextSuperId = ctxState.nextSuperId++;
+      }
+      collectHatTiles(geom, T, level - 1, tilesOut, ctxState, nextSuperType, nextSuperId);
     }
   }
 }
@@ -322,8 +353,261 @@ export function generateEinsteinTiles(level = 2) {
   }
 
   const out = [];
-  collectHatTiles(tiles[0], toScreenMat, level + 1, out, null);
+  collectHatTiles(tiles[0], toScreenMat, level + 1, out, { nextSuperId: 0 }, null, -1);
   return out;
+}
+
+/**
+ * Generate an L-level tiling decomposed into exact (A, B) lattice components so
+ * every vertex and L1 supertile outline deforms continuously across the entire
+ * Tile(a, b) continuum: Chevron (a=0) -> Hat (1, √3) -> Tile(1,1) -> Turtle (√3, 1) -> Comet (b=0).
+ */
+export function generateEinsteinContinuum(level = 4) {
+  const raw = generateEinsteinTiles(level);
+  const n = raw.length;
+
+  // 1. Recover each tile's linear map L from canonical HAT_OUTLINE -> tile vertices
+  const relA = new Array(n);
+  const relB = new Array(n);
+  for (let ti = 0; ti < n; ti++) {
+    const verts = raw[ti].vertices;
+    const v0 = verts[0];
+    const w1x = verts[1].x - v0.x;
+    const w1y = verts[1].y - v0.y;
+    const w2x = verts[2].x - v0.x;
+    const w2y = verts[2].y - v0.y;
+    const m00 = (w1x * CANON_U2Y - w2x * CANON_U1Y) / CANON_DET_U;
+    const m01 = (-w1x * CANON_U2X + w2x * CANON_U1X) / CANON_DET_U;
+    const m10 = (w1y * CANON_U2Y - w2y * CANON_U1Y) / CANON_DET_U;
+    const m11 = (-w1y * CANON_U2X + w2y * CANON_U1X) / CANON_DET_U;
+
+    const rAx = new Float32Array(13);
+    const rAy = new Float32Array(13);
+    const rBx = new Float32Array(13);
+    const rBy = new Float32Array(13);
+    for (let vi = 0; vi < 13; vi++) {
+      const pA = LOCAL_A[vi];
+      const pB = LOCAL_B[vi];
+      rAx[vi] = m00 * pA.x + m01 * pA.y;
+      rAy[vi] = m10 * pA.x + m11 * pA.y;
+      rBx[vi] = m00 * pB.x + m01 * pB.y;
+      rBy[vi] = m10 * pB.x + m11 * pB.y;
+    }
+    relA[ti] = { x: rAx, y: rAy };
+    relB[ti] = { x: rBx, y: rBy };
+  }
+
+  // 2. Build shared-vertex adjacency map to solve global (A, B) origins via BFS
+  const keyOf = (x, y) => `${Math.round(x * 1000)},${Math.round(y * 1000)}`;
+  const vertMap = new Map();
+  for (let ti = 0; ti < n; ti++) {
+    const verts = raw[ti].vertices;
+    for (let vi = 0; vi < 13; vi++) {
+      const k = keyOf(verts[vi].x, verts[vi].y);
+      let arr = vertMap.get(k);
+      if (!arr) {
+        arr = [];
+        vertMap.set(k, arr);
+      }
+      arr.push((ti << 4) | vi);
+    }
+  }
+
+  const visited = new Uint8Array(n);
+  const origAx = new Float64Array(n);
+  const origAy = new Float64Array(n);
+  const origBx = new Float64Array(n);
+  const origBy = new Float64Array(n);
+  const queue = new Int32Array(n);
+  let qHead = 0;
+  let qTail = 0;
+
+  visited[0] = 1;
+  queue[qTail++] = 0;
+
+  while (qHead < qTail) {
+    const ti = queue[qHead++];
+    const oAx = origAx[ti];
+    const oAy = origAy[ti];
+    const oBx = origBx[ti];
+    const oBy = origBy[ti];
+    const rA = relA[ti];
+    const rB = relB[ti];
+    const verts = raw[ti].vertices;
+
+    for (let vi = 0; vi < 13; vi++) {
+      const pAx = oAx + rA.x[vi];
+      const pAy = oAy + rA.y[vi];
+      const pBx = oBx + rB.x[vi];
+      const pBy = oBy + rB.y[vi];
+      const neighbors = vertMap.get(keyOf(verts[vi].x, verts[vi].y));
+      for (let j = 0; j < neighbors.length; j++) {
+        const packed = neighbors[j];
+        const nti = packed >> 4;
+        if (visited[nti]) continue;
+        const nvi = packed & 15;
+        visited[nti] = 1;
+        origAx[nti] = pAx - relA[nti].x[nvi];
+        origAy[nti] = pAy - relA[nti].y[nvi];
+        origBx[nti] = pBx - relB[nti].x[nvi];
+        origBy[nti] = pBy - relB[nti].y[nvi];
+        queue[qTail++] = nti;
+      }
+    }
+  }
+
+  // 3. Center A and B coordinates independently by mean tile centroid
+  let meanAx = 0;
+  let meanAy = 0;
+  let meanBx = 0;
+  let meanBy = 0;
+  const cxA = new Float64Array(n);
+  const cyA = new Float64Array(n);
+  const cxB = new Float64Array(n);
+  const cyB = new Float64Array(n);
+
+  for (let ti = 0; ti < n; ti++) {
+    let sxA = 0;
+    let syA = 0;
+    let sxB = 0;
+    let syB = 0;
+    const oAx = origAx[ti];
+    const oAy = origAy[ti];
+    const oBx = origBx[ti];
+    const oBy = origBy[ti];
+    const rA = relA[ti];
+    const rB = relB[ti];
+    for (let vi = 0; vi < 13; vi++) {
+      sxA += oAx + rA.x[vi];
+      syA += oAy + rA.y[vi];
+      sxB += oBx + rB.x[vi];
+      syB += oBy + rB.y[vi];
+    }
+    cxA[ti] = sxA / 13;
+    cyA[ti] = syA / 13;
+    cxB[ti] = sxB / 13;
+    cyB[ti] = syB / 13;
+    meanAx += cxA[ti];
+    meanAy += cyA[ti];
+    meanBx += cxB[ti];
+    meanBy += cyB[ti];
+  }
+  meanAx /= n || 1;
+  meanAy /= n || 1;
+  meanBx /= n || 1;
+  meanBy /= n || 1;
+
+  const tiles = new Array(n);
+  let reflectedCount = 0;
+
+  for (let ti = 0; ti < n; ti++) {
+    const t = raw[ti];
+    if (t.reflected) reflectedCount++;
+    const vxA = new Float32Array(13);
+    const vyA = new Float32Array(13);
+    const vxB = new Float32Array(13);
+    const vyB = new Float32Array(13);
+    const vertices = new Array(13);
+    const oAx = origAx[ti] - meanAx;
+    const oAy = origAy[ti] - meanAy;
+    const oBx = origBx[ti] - meanBx;
+    const oBy = origBy[ti] - meanBy;
+    const rA = relA[ti];
+    const rB = relB[ti];
+
+    for (let vi = 0; vi < 13; vi++) {
+      const ax = oAx + rA.x[vi];
+      const ay = oAy + rA.y[vi];
+      const bx = oBx + rB.x[vi];
+      const by = oBy + rB.y[vi];
+      vxA[vi] = ax;
+      vyA[vi] = ay;
+      vxB[vi] = bx;
+      vyB[vi] = by;
+      vertices[vi] = { x: ax + SQRT3 * bx, y: ay + SQRT3 * by };
+    }
+
+    const cAx = cxA[ti] - meanAx;
+    const cAy = cyA[ti] - meanAy;
+    const cBx = cxB[ti] - meanBx;
+    const cBy = cyB[ti] - meanBy;
+
+    tiles[ti] = {
+      ...t,
+      vxA,
+      vyA,
+      vxB,
+      vyB,
+      cxA: cAx,
+      cyA: cAy,
+      cxB: cBx,
+      cyB: cBy,
+      vertices,
+      centroid: { x: cAx + SQRT3 * cBx, y: cAy + SQRT3 * cBy },
+    };
+  }
+
+  // 4. Extract L1 supertile boundary edges (splitting double-a edge 2->3 so interior edges cancel cleanly)
+  const edgeMap = new Map();
+  const addSeg = (sid, type, ax0, ay0, bx0, by0, ax1, ay1, bx1, by1) => {
+    const hx0 = ax0 + SQRT3 * bx0;
+    const hy0 = ay0 + SQRT3 * by0;
+    const hx1 = ax1 + SQRT3 * bx1;
+    const hy1 = ay1 + SQRT3 * by1;
+    const k0 = keyOf(hx0, hy0);
+    const k1 = keyOf(hx1, hy1);
+    const ek = k0 < k1 ? `${sid}:${k0}|${k1}` : `${sid}:${k1}|${k0}`;
+    if (edgeMap.has(ek)) {
+      edgeMap.delete(ek); // shared interior edge inside same supertile -> cancel
+    } else {
+      edgeMap.set(ek, {
+        ax0, ay0, bx0, by0,
+        ax1, ay1, bx1, by1,
+        mxA: (ax0 + ax1) * 0.5,
+        myA: (ay0 + ay1) * 0.5,
+        mxB: (bx0 + bx1) * 0.5,
+        myB: (by0 + by1) * 0.5,
+        type,
+      });
+    }
+  };
+
+  for (let ti = 0; ti < n; ti++) {
+    const t = tiles[ti];
+    if (t.supertileId < 0) continue;
+    const { vxA, vyA, vxB, vyB, supertileId, supertile } = t;
+    for (let i = 0; i < 13; i++) {
+      const j = (i + 1) % 13;
+      if (i === 2) {
+        const mAx = (vxA[i] + vxA[j]) * 0.5;
+        const mAy = (vyA[i] + vyA[j]) * 0.5;
+        const mBx = (vxB[i] + vxB[j]) * 0.5;
+        const mBy = (vyB[i] + vyB[j]) * 0.5;
+        addSeg(supertileId, supertile, vxA[i], vyA[i], vxB[i], vyB[i], mAx, mAy, mBx, mBy);
+        addSeg(supertileId, supertile, mAx, mAy, mBx, mBy, vxA[j], vyA[j], vxB[j], vyB[j]);
+      } else {
+        addSeg(supertileId, supertile, vxA[i], vyA[i], vxB[i], vyB[i], vxA[j], vyA[j], vxB[j], vyB[j]);
+      }
+    }
+  }
+
+  // Deduplicate shared boundaries between two neighboring supertiles so we draw each seam once
+  const uniqueSeams = new Map();
+  for (const seg of edgeMap.values()) {
+    const k0 = keyOf(seg.ax0 + SQRT3 * seg.bx0, seg.ay0 + SQRT3 * seg.by0);
+    const k1 = keyOf(seg.ax1 + SQRT3 * seg.bx1, seg.ay1 + SQRT3 * seg.by1);
+    const gk = k0 < k1 ? `${k0}|${k1}` : `${k1}|${k0}`;
+    if (!uniqueSeams.has(gk)) {
+      uniqueSeams.set(gk, seg);
+    }
+  }
+
+  return {
+    tiles,
+    supertileEdges: Array.from(uniqueSeams.values()),
+    total: n,
+    reflectedCount,
+  };
 }
 
 /**
