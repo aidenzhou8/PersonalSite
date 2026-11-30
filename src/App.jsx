@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import { flushSync } from "react-dom";
 import { Link, NavLink, Navigate, useLocation } from "react-router-dom";
 import {
   Github,
@@ -35,32 +36,65 @@ const profile = {
 const experience = [
   {
     org: "Cohere",
-    role: "Member of Technical Staff",
-    period: "Present",
+    period: "May 2026 – Present",
     href: "https://cohere.com/",
-    summary: "Working on post-training and RL infrastructure.",
+    roles: [
+      {
+        role: "Member of Technical Staff",
+        period: "Jul 2026 – Present",
+        current: true,
+        summary: "Working on post-training and RL infrastructure.",
+      },
+      {
+        role: "Machine Learning Intern",
+        period: "May 2026 – Jun 2026",
+        summary:
+          "Sovereign AI team — contributed to data infrastructure and foundational model post-training for the public sector.",
+      },
+    ],
   },
   {
-    org: "Cohere",
-    role: "Machine Learning Intern",
-    period: "Summer 2026",
-    href: "https://cohere.com/",
-    summary:
-      "Sovereign AI team — contributed to data infrastructure and foundational model post-training for the public sector.",
-  },
-  {
-    org: "Yale / Math Department",
-    role: "Teaching Assistant",
-    period: "Aug 2025 – May 2026",
+    org: "Yale University",
+    period: "Jan 2025 – May 2026",
     location: "New Haven, CT",
-    summary:
-      "Lead office hours, workshops, and 1-on-1 tutoring for Calculus I/II and Real Analysis, supporting 100+ students in mastering proofs, core concepts, and computational techniques.",
+    roles: [
+      {
+        role: "Teaching Assistant",
+        unit: "Math Department",
+        period: "Aug 2025 – May 2026",
+        summary:
+          "Led office hours, workshops, and 1-on-1 tutoring for Calculus I/II and Real Analysis, supporting 100+ students in mastering proofs, core concepts, and computational techniques.",
+      },
+      {
+        role: "Research Intern",
+        unit: "Wu Tsai Institute",
+        period: "Jan 2025 – Oct 2025",
+        href: "/wu-tsai-proposal.pdf",
+        summary:
+          "Developed and tested bio-plausible computer vision models using PyTorch, Nvdiffrast, and MATLAB. Designed a scalable ETL for 50+ GB of ECoG data; managed GPU workflows with CUDA and Slurm. Mentored by Daniel Calbick and Professor Ilker Yildirim at the Cognitive and Neural Computation Lab.",
+        summaryContent: (
+          <>
+            Developed and tested bio-plausible computer vision models using PyTorch, Nvdiffrast, and MATLAB. Designed a scalable ETL for 50+ GB of ECoG data; managed GPU workflows with CUDA and Slurm. Mentored by Daniel Calbick and Professor Ilker Yildirim at the{" "}
+            <a
+              href="https://cncl.yale.edu/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-link"
+            >
+              Cognitive and Neural Computation Lab
+            </a>
+            .
+          </>
+        ),
+      },
+    ],
   },
   {
     org: "Supervised Program for Alignment Research",
     role: "Research Intern",
-    period: "Feb – May 2026",
+    period: "Feb 2026 – May 2026",
     location: "Remote",
+    href: "/efficient-safety-benchmark.pdf",
     summary:
       "Extended fluid benchmarking to safety evaluations, reducing cost whilst preserving true model rankings. Paper accepted at AI4GOOD @ ICML 2026. Mentored by Diogo Cruz and Vamshi Bonagiri.",
     summaryContent: (
@@ -74,40 +108,18 @@ const experience = [
         >
           fluid benchmarking
         </a>{" "}
-        to safety evaluations, reducing cost whilst preserving true model rankings. Paper accepted at AI4GOOD @ ICML 2026. Mentored by Diogo Cruz and Vamshi Bonagiri.
-      </>
-    ),
-  },
-  {
-    org: "Wu Tsai Institute",
-    role: "Research Intern",
-    period: "Jan – Oct 2025",
-    location: "New Haven, CT",
-    href: "/wu-tsai-proposal.pdf",
-    summary:
-      "Developed and tested bio-plausible computer vision models using PyTorch, Nvdiffrast, and MATLAB. Designed a scalable ETL for 50+ GB of ECoG data; managed GPU workflows with CUDA and Slurm. Mentored by Daniel Calbick and Professor Ilker Yildirim at the Cognitive and Neural Computation Lab.",
-    summaryContent: (
-      <>
-        Developed and tested bio-plausible computer vision models using PyTorch, Nvdiffrast, and MATLAB. Designed a scalable ETL for 50+ GB of ECoG data; managed GPU workflows with CUDA and Slurm. Mentored by Daniel Calbick and Professor Ilker Yildirim at the{" "}
+        to safety evaluations, reducing cost whilst preserving true model rankings.{" "}
         <a
-          href="https://cncl.yale.edu/"
+          href="/efficient-safety-benchmark.pdf"
           target="_blank"
           rel="noopener noreferrer"
           className="text-link"
         >
-          Cognitive and Neural Computation Lab
-        </a>
-        .
+          Paper
+        </a>{" "}
+        accepted at AI4GOOD @ ICML 2026. Mentored by Diogo Cruz and Vamshi Bonagiri.
       </>
     ),
-  },
-  {
-    org: "Algoverse AI",
-    role: "Machine Learning Researcher",
-    period: "May – Aug 2025",
-    location: "Remote",
-    summary:
-      "Co-authored a paper on how polysemanticity develops during language model pretraining. Analyzed feature clusters across Pythia checkpoints to study how neuron activation spaces evolve from exploration to specialization. Presented at MechInterp @ NeurIPS 2025.",
   },
 ];
 
@@ -243,6 +255,112 @@ function splitLastWord(text) {
   return { head: `${text.slice(0, idx)} `, tail: text.slice(idx + 1) };
 }
 
+function EclipseIcon({ className = "h-4 w-4" }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 3.5a8.5 8.5 0 0 0 0 17 6.2 6.2 0 0 1 0-17Z" fill="currentColor" fillOpacity="0.28" stroke="none" />
+      <circle cx="13.5" cy="12" r="5.5" />
+    </svg>
+  );
+}
+
+const SECRET_THEMES = {
+  chalkboard: "Chalkboard",
+  cobalt: "Cobalt Blueprint",
+  risograph: "Risograph Paper",
+  eclipse: "Total Eclipse",
+};
+const SECRET_THEME_ORDER = Object.keys(SECRET_THEMES);
+
+function isSecretTheme(t) {
+  return Object.prototype.hasOwnProperty.call(SECRET_THEMES, t);
+}
+
+function ThemeToggleIcon({ theme, className = "h-4 w-4" }) {
+  if (isSecretTheme(theme)) return <EclipseIcon className={`${className} text-theme-accent`} />;
+  if (theme === "dark") return <Sun className={className} />;
+  return <Moon className={className} />;
+}
+
+function ThemeToggleButton({ theme, onToggle, onHoldSecret, className = "", iconClassName = "h-4 w-4" }) {
+  const [holding, setHolding] = useState(false);
+  const timerRef = useRef(null);
+  const firedHoldRef = useRef(false);
+
+  const cancelHold = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setHolding(false);
+  }, []);
+
+  useEffect(() => cancelHold, [cancelHold]);
+
+  const handlePointerDown = (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    firedHoldRef.current = false;
+    setHolding(true);
+    const btn = e.currentTarget;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      firedHoldRef.current = true;
+      setHolding(false);
+      onHoldSecret?.(btn);
+    }, 650);
+  };
+
+  const handleClick = (e) => {
+    if (firedHoldRef.current) {
+      firedHoldRef.current = false;
+      return;
+    }
+    onToggle?.(e);
+  };
+
+  return (
+    <button
+      type="button"
+      onPointerDown={handlePointerDown}
+      onPointerUp={cancelHold}
+      onPointerLeave={cancelHold}
+      onPointerCancel={cancelHold}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={handleClick}
+      className={`interactive relative select-none touch-none ${className}`}
+      aria-label={
+        isSecretTheme(theme)
+          ? `Exit ${SECRET_THEMES[theme]} mode`
+          : theme === "dark"
+            ? "Switch to light mode"
+            : "Switch to dark mode"
+      }
+    >
+      {holding ? (
+        <svg
+          viewBox="0 0 36 36"
+          className="pointer-events-none absolute inset-0 h-full w-full -rotate-90 text-theme-accent"
+          aria-hidden="true"
+        >
+          <circle
+            cx="18"
+            cy="18"
+            r="15.9"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            pathLength="100"
+            className="theme-hold-ring"
+          />
+        </svg>
+      ) : null}
+      <ThemeToggleIcon theme={theme} className={iconClassName} />
+    </button>
+  );
+}
+
 function BackgroundArt({
   theme,
   routeKey,
@@ -256,6 +374,7 @@ function BackgroundArt({
   sweeperConfig,
   flagMode,
   zoomAction,
+  themePulse,
   onTileHover,
   onStatsChange,
   onViewChange,
@@ -284,6 +403,7 @@ function BackgroundArt({
         sweeperConfig={sweeperConfig}
         flagMode={flagMode}
         zoomAction={zoomAction}
+        themePulse={themePulse}
         onTileHover={onTileHover}
         onStatsChange={onStatsChange}
         onViewChange={onViewChange}
@@ -311,7 +431,7 @@ function BackgroundArt({
   );
 }
 
-function TopNav({ routeKey, only, theme, toggleTheme, openInspect, scrolled }) {
+function TopNav({ routeKey, only, theme, toggleTheme, triggerSecretTheme, openInspect, scrolled }) {
   const navRef = useRef(null);
   const linkRefs = useRef({});
   const [pill, setPill] = useState({ left: 0, width: 0, visible: false });
@@ -365,14 +485,13 @@ function TopNav({ routeKey, only, theme, toggleTheme, openInspect, scrolled }) {
             <EinsteinHatMark className="h-3.5 w-3.5 text-theme-accent" />
             <span className="hidden sm:inline">Tiling</span>
           </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="interactive -mr-1.5 rounded-full p-2 text-theme-text-dim transition-colors hover:bg-theme-surface-hover hover:text-theme-text"
-            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-          >
-            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
+          <ThemeToggleButton
+            theme={theme}
+            onToggle={toggleTheme}
+            onHoldSecret={triggerSecretTheme}
+            className="-mr-1.5 rounded-full p-2 text-theme-text-dim transition-colors hover:bg-theme-surface-hover hover:text-theme-text"
+            iconClassName="h-4 w-4"
+          />
         </div>
 
         <nav
@@ -431,7 +550,7 @@ function PaperEntry({ title, href, venueTag, authors, venue, venueHref, bibtex }
   };
 
   return (
-    <article className="-mx-3.5 rounded-xl px-3.5 py-4 transition-colors duration-200 hover:bg-theme-surface-hover">
+    <article className="py-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center rounded-md bg-theme-surface px-2 py-0.5 font-mono text-[11px] font-medium text-theme-text-muted">
@@ -575,6 +694,7 @@ function formatTimer(seconds) {
 function TilingHud({
   theme,
   toggleTheme,
+  triggerSecretTheme,
   colorMode,
   setColorMode,
   morph,
@@ -708,6 +828,29 @@ function TilingHud({
           </button>
         </div>
       </div>
+
+      {sweeperActive && sweeperState?.status === "won" && (
+        <div
+          data-tiling-hud
+          className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center px-6"
+        >
+          <div className="animate-void-reveal pointer-events-auto flex flex-col items-center gap-3 text-center">
+            <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-theme-text-dim">
+              Aperiodic plane dissolved
+            </p>
+            <p className="text-[22px] font-medium tracking-[-0.02em] text-theme-text tabular-nums">
+              Cleared in {formatTimer(sweeperElapsed)}
+            </p>
+            <button
+              type="button"
+              onClick={onNewSweeperBoard}
+              className="interactive mt-1 inline-flex items-center gap-1.5 rounded-full border border-theme-hud-border bg-theme-hud-bg px-4 py-1.5 font-mono text-[11.5px] text-theme-text-muted backdrop-blur-md transition-colors hover:border-theme-accent hover:text-theme-accent"
+            >
+              Reassemble
+            </button>
+          </div>
+        </div>
+      )}
 
       <div
         data-tiling-hud
@@ -872,14 +1015,13 @@ function TilingHud({
 
           <span className="h-3.5 w-px bg-theme-border-subtle shrink-0" aria-hidden="true" />
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="interactive rounded-full p-1.5 text-theme-text-dim transition-colors hover:text-theme-accent shrink-0"
-            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-          >
-            {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
+          <ThemeToggleButton
+            theme={theme}
+            onToggle={toggleTheme}
+            onHoldSecret={triggerSecretTheme}
+            className="rounded-full p-1.5 text-theme-text-dim transition-colors hover:text-theme-accent shrink-0"
+            iconClassName="h-3.5 w-3.5"
+          />
 
           {labUnlocked && !sweeperActive && (
             <button
@@ -947,24 +1089,133 @@ export default function App() {
     return {};
   });
   const [zoomAction, setZoomAction] = useState(null);
+  const [themePulse, setThemePulse] = useState(null);
+  const [blueprintNotice, setBlueprintNotice] = useState(false);
   const [hoveredTile, setHoveredTile] = useState(null);
   const [tilingStats, setTilingStats] = useState({ total: 0, reflectedCount: 0 });
   const [viewInfo, setViewInfo] = useState({ visibleCount: 0, zoomPct: 100 });
   const unlockTimerRef = useRef(null);
   const sonarTimerRef = useRef(null);
+  const blueprintTimerRef = useRef(null);
+  const activeTransitionRef = useRef(null);
 
   const [theme, setTheme] = useState(() => {
     if (typeof window !== "undefined") {
-      return localStorage.getItem(THEME_KEY) || "light";
+      const q = new URLSearchParams(window.location.search).get("theme");
+      if (q && (q === "light" || q === "dark" || isSecretTheme(q))) return q;
+      const saved = localStorage.getItem(THEME_KEY) || "light";
+      return saved === "blueprint" ? "cobalt" : saved;
     }
     return "light";
   });
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
-  const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    localStorage.setItem(THEME_KEY, next);
-  };
+  const { search } = useLocation();
+  useEffect(() => {
+    const q = new URLSearchParams(search).get("theme");
+    if (q && (q === "light" || q === "dark" || isSecretTheme(q))) {
+      document.documentElement.dataset.theme = q;
+      themeRef.current = q;
+      setTheme(q);
+    }
+  }, [search]);
+
+  const transitionToTheme = useCallback((next, originEl, isBlueprint = false) => {
+    themeRef.current = next;
+
+    const rect = originEl?.getBoundingClientRect?.();
+    const x = rect ? rect.left + rect.width / 2 : window.innerWidth - 40;
+    const y = rect ? rect.top + rect.height / 2 : 32;
+
+    const commitTheme = () => {
+      document.documentElement.dataset.theme = next;
+      setTheme(next);
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch {
+        // ignore storage failures
+      }
+    };
+
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    if (typeof document.startViewTransition === "function" && !reducedMotion) {
+      try {
+        activeTransitionRef.current?.skipTransition?.();
+      } catch {
+        // ignore if already finished
+      }
+      const endRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+      const transition = document.startViewTransition(() => {
+        flushSync(commitTheme);
+      });
+      activeTransitionRef.current = transition;
+      transition.ready
+        .then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${x}px ${y}px)`,
+                `circle(${endRadius}px at ${x}px ${y}px)`,
+              ],
+            },
+            {
+              duration: isBlueprint ? 560 : 420,
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              pseudoElement: "::view-transition-new(root)",
+            }
+          );
+        })
+        .catch(() => {});
+      transition.finished
+        .finally(() => {
+          if (activeTransitionRef.current === transition) {
+            activeTransitionRef.current = null;
+          }
+        })
+        .catch(() => {});
+    } else {
+      commitTheme();
+    }
+
+    setThemePulse((prev) => ({
+      id: (prev?.id || 0) + 1,
+      x,
+      y,
+      isBlueprint,
+      targetTheme: next,
+    }));
+
+    if (isBlueprint) {
+      setBlueprintNotice(true);
+      if (blueprintTimerRef.current) clearTimeout(blueprintTimerRef.current);
+      blueprintTimerRef.current = setTimeout(() => setBlueprintNotice(false), 3800);
+    } else {
+      setBlueprintNotice(false);
+    }
+  }, []);
+
+  const toggleTheme = useCallback(
+    (e) => {
+      const current = themeRef.current;
+      const next = isSecretTheme(current) ? "light" : current === "dark" ? "light" : "dark";
+      transitionToTheme(next, e?.currentTarget, false);
+    },
+    [transitionToTheme]
+  );
+
+  const triggerSecretTheme = useCallback(
+    (originEl) => {
+      const current = themeRef.current;
+      const idx = SECRET_THEME_ORDER.indexOf(current);
+      const next = SECRET_THEME_ORDER[(idx + 1) % SECRET_THEME_ORDER.length];
+      transitionToTheme(next, originEl, true);
+    },
+    [transitionToTheme]
+  );
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -1086,6 +1337,7 @@ export default function App() {
     return () => {
       if (unlockTimerRef.current) clearTimeout(unlockTimerRef.current);
       if (sonarTimerRef.current) clearTimeout(sonarTimerRef.current);
+      if (blueprintTimerRef.current) clearTimeout(blueprintTimerRef.current);
     };
   }, []);
 
@@ -1175,6 +1427,7 @@ export default function App() {
         sweeperConfig={sweeperConfig}
         flagMode={flagMode}
         zoomAction={zoomAction}
+        themePulse={themePulse}
         onTileHover={handleTileHover}
         onStatsChange={handleStatsChange}
         onViewChange={handleViewChange}
@@ -1183,10 +1436,20 @@ export default function App() {
         onSweeperChange={handleSweeperChange}
       />
 
+      {blueprintNotice && !inspectMode && isSecretTheme(theme) ? (
+        <div
+          role="status"
+          className="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-full border border-theme-hud-border bg-theme-hud-bg px-3.5 py-1.5 font-mono text-[11px] text-theme-text-muted backdrop-blur-md shadow-sm whitespace-nowrap"
+        >
+          <span className="text-theme-accent">{SECRET_THEMES[theme]}</span> · hold again to cycle · click to exit
+        </div>
+      ) : null}
+
       {inspectMode ? (
         <TilingHud
           theme={theme}
           toggleTheme={toggleTheme}
+          triggerSecretTheme={triggerSecretTheme}
           colorMode={colorMode}
           setColorMode={setColorMode}
           morph={morph}
@@ -1229,6 +1492,7 @@ export default function App() {
           only={only}
           theme={theme}
           toggleTheme={toggleTheme}
+          triggerSecretTheme={triggerSecretTheme}
           openInspect={openInspect}
           scrolled={scrolled}
         />
@@ -1299,11 +1563,94 @@ export default function App() {
                   <section id="experience" className="border-t border-theme-border-subtle pt-6 space-y-2">
                     {experience.map((item) => {
                       const linked = item.href && item.href !== "#";
+
+                      if (item.roles) {
+                        const { head, tail } = splitLastWord(item.org);
+                        return (
+                          <article
+                            key={item.org}
+                            className="py-4"
+                          >
+                            <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+                              {linked ? (
+                                <a
+                                  href={item.href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="interactive group text-[16px] font-medium tracking-[-0.01em] text-theme-text transition-colors hover:text-theme-accent"
+                                >
+                                  {head}
+                                  <span className="whitespace-nowrap">
+                                    {tail}
+                                    <ArrowUpRight className="ml-1 inline-block h-3.5 w-3.5 -translate-y-0.5 opacity-45 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-1 group-hover:opacity-100" />
+                                  </span>
+                                </a>
+                              ) : (
+                                <h3 className="text-[16px] font-medium tracking-[-0.01em] text-theme-text">
+                                  {item.org}
+                                </h3>
+                              )}
+                              <span className="font-mono text-[11.5px] text-theme-text-dim whitespace-nowrap shrink-0">
+                                {item.period}
+                              </span>
+                            </div>
+
+                            <div className="relative mt-3.5 ml-1 border-l border-theme-border-subtle pl-4 space-y-4">
+                              {item.roles.map((sub) => {
+                                const subLinked = sub.href && sub.href !== "#";
+                                const subSplit = splitLastWord(sub.role);
+                                return (
+                                  <div key={`${item.org}-${sub.role}-${sub.unit || ""}`} className="relative">
+                                    <span
+                                      aria-hidden="true"
+                                      className={`absolute -left-[19.5px] top-[8px] h-1.5 w-1.5 rounded-full ${
+                                        sub.current ? "bg-theme-accent" : "bg-theme-text-dim opacity-40"
+                                      }`}
+                                    />
+                                    <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+                                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                        {subLinked ? (
+                                          <a
+                                            href={sub.href}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="interactive group text-[14.5px] font-medium tracking-[-0.01em] text-theme-text transition-colors hover:text-theme-accent"
+                                          >
+                                            {subSplit.head}
+                                            <span className="whitespace-nowrap">
+                                              {subSplit.tail}
+                                              <ArrowUpRight className="ml-1 inline-block h-3 w-3 -translate-y-0.5 opacity-45 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-1 group-hover:opacity-100" />
+                                            </span>
+                                          </a>
+                                        ) : (
+                                          <h4 className="text-[14.5px] font-medium tracking-[-0.01em] text-theme-text">
+                                            {sub.role}
+                                          </h4>
+                                        )}
+                                        {sub.unit ? (
+                                          <span className="text-[13.5px] text-theme-text-dim">· {sub.unit}</span>
+                                        ) : null}
+                                      </div>
+                                      <span className="font-mono text-[11.5px] text-theme-text-dim whitespace-nowrap shrink-0">
+                                        {sub.period}
+                                      </span>
+                                    </div>
+                                    <p className="mt-1.5 text-[14.5px] leading-[1.68] text-theme-text-muted">
+                                      {sub.summaryContent ?? sub.summary}
+                                    </p>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </article>
+                        );
+                      }
+
                       const { head, tail } = splitLastWord(item.role);
                       return (
                         <article
                           key={`${item.org}-${item.role}`}
-                          className="-mx-3.5 rounded-xl px-3.5 py-4 transition-colors duration-150 hover:bg-theme-surface-hover"
+                          className="py-4"
                         >
                           <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -1384,7 +1731,7 @@ export default function App() {
                           <Link
                             key={post.slug}
                             to={`/writing/${post.slug}`}
-                            className="interactive group -mx-3.5 block rounded-xl px-3.5 py-3.5 transition-colors duration-150 hover:bg-theme-surface-hover"
+                            className="interactive group block py-3.5"
                           >
                             <div className="flex items-baseline justify-between gap-4">
                               <span className="text-[15.5px] font-medium leading-snug tracking-[-0.01em] text-theme-text transition-colors group-hover:text-theme-accent">
@@ -1442,7 +1789,7 @@ export default function App() {
                         href={piece.href}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="interactive group -mx-3.5 block rounded-xl px-3.5 py-3.5 transition-colors duration-150 hover:bg-theme-surface-hover"
+                        className="interactive group block py-3.5"
                       >
                         <div className="flex items-baseline justify-between gap-4">
                           <span className="text-[15.5px] font-medium leading-snug tracking-[-0.01em] text-theme-text transition-colors group-hover:text-theme-accent">

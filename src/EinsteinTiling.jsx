@@ -4,24 +4,205 @@ import { createSweeperBoard, revealSweeperTile, toggleSweeperFlag } from "./aper
 
 const HAT_MORPH = 1 / 3;
 
-const SWEEPER_NUM_COLORS = {
+const THEME_TILING = {
   light: {
-    1: "#0284c7",
-    2: "#0d9488",
-    3: "#d97706",
-    4: "#e11d48",
-    5: "#7c3aed",
-    6: "#111111",
+    isLightSurface: true,
+    accent: [2, 132, 199],
+    muted: [17, 17, 17],
+    refAlpha: 0.21,
+    baseAlpha: 0.095,
+    revealedFill: "rgba(248, 247, 244, 0.78)",
+    metatiles: { H: [2, 132, 199], P: [180, 112, 48], F: [71, 85, 105], T: [15, 118, 110] },
+    finaleColors: { H: [2, 132, 199], P: [217, 119, 6], F: [124, 58, 237], T: [13, 148, 136] },
+    sweeperNums: { 1: "#0284c7", 2: "#0d9488", 3: "#d97706", 4: "#e11d48", 5: "#7c3aed", 6: "#111111" },
   },
   dark: {
-    1: "#38bdf8",
-    2: "#2dd4bf",
-    3: "#fbbf24",
-    4: "#fb7185",
-    5: "#a78bfa",
-    6: "#f4f4f5",
+    isLightSurface: false,
+    accent: [56, 189, 248],
+    muted: [244, 244, 245],
+    refAlpha: 0.16,
+    baseAlpha: 0.075,
+    revealedFill: "rgba(9, 9, 11, 0.72)",
+    metatiles: { H: [56, 189, 248], P: [245, 178, 92], F: [148, 163, 184], T: [45, 212, 191] },
+    finaleColors: { H: [56, 189, 248], P: [251, 191, 36], F: [167, 139, 250], T: [45, 212, 191] },
+    sweeperNums: { 1: "#38bdf8", 2: "#2dd4bf", 3: "#fbbf24", 4: "#fb7185", 5: "#a78bfa", 6: "#f4f4f5" },
+  },
+  chalkboard: {
+    isLightSurface: false,
+    accent: [243, 210, 107],
+    muted: [243, 241, 232],
+    refAlpha: 0.34,
+    baseAlpha: 0.135,
+    revealedFill: "rgba(19, 39, 31, 0.78)",
+    metatiles: { H: [243, 210, 107], P: [244, 162, 97], F: [194, 207, 199], T: [129, 216, 185] },
+    finaleColors: { H: [243, 210, 107], P: [244, 162, 97], F: [242, 132, 130], T: [129, 216, 185] },
+    sweeperNums: { 1: "#f3d26b", 2: "#81d8b9", 3: "#f4a261", 4: "#f28482", 5: "#d4b2f8", 6: "#f3f1e8" },
+  },
+  cobalt: {
+    isLightSurface: false,
+    accent: [255, 255, 255],
+    muted: [224, 240, 255],
+    refAlpha: 0.38,
+    baseAlpha: 0.175,
+    revealedFill: "rgba(12, 54, 125, 0.74)",
+    metatiles: { H: [255, 255, 255], P: [253, 224, 71], F: [186, 230, 253], T: [153, 246, 228] },
+    finaleColors: { H: [255, 255, 255], P: [253, 224, 71], F: [253, 164, 175], T: [153, 246, 228] },
+    sweeperNums: { 1: "#ffffff", 2: "#99f6e4", 3: "#fde047", 4: "#fda4af", 5: "#ddd6fe", 6: "#ffffff" },
+  },
+  risograph: {
+    isLightSurface: true,
+    accent: [200, 62, 43],
+    muted: [28, 25, 23],
+    refAlpha: 0.28,
+    baseAlpha: 0.115,
+    revealedFill: "rgba(240, 230, 210, 0.8)",
+    metatiles: { H: [200, 62, 43], P: [180, 112, 48], F: [76, 69, 62], T: [26, 107, 94] },
+    finaleColors: { H: [200, 62, 43], P: [217, 119, 6], F: [91, 66, 173], T: [26, 107, 94] },
+    sweeperNums: { 1: "#c83e2b", 2: "#1a6b5e", 3: "#b45309", 4: "#9f1239", 5: "#6d28d9", 6: "#1c1917" },
+  },
+  eclipse: {
+    isLightSurface: false,
+    accent: [245, 158, 11],
+    muted: [250, 247, 240],
+    refAlpha: 0.3,
+    baseAlpha: 0.08,
+    revealedFill: "rgba(3, 3, 5, 0.8)",
+    metatiles: { H: [245, 158, 11], P: [251, 146, 60], F: [168, 162, 150], T: [253, 224, 71] },
+    finaleColors: { H: [245, 158, 11], P: [251, 146, 60], F: [251, 113, 133], T: [253, 224, 71] },
+    sweeperNums: { 1: "#fbbf24", 2: "#fdba74", 3: "#f59e0b", 4: "#fb7185", 5: "#e9d5ff", 6: "#faf7f0" },
   },
 };
+
+function finaleHash(n) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+  return x - Math.floor(x);
+}
+
+function createSweeperWinFinale(tiles, board, originX, originY, morphA, morphB, useMorph, now, reducedMotion) {
+  const arenaCx = useMorph ? morphA * board.centerAx + morphB * board.centerBx : board.centerAx + Math.sqrt(3) * board.centerBx;
+  const arenaCy = useMorph ? morphA * board.centerAy + morphB * board.centerBy : board.centerAy + Math.sqrt(3) * board.centerBy;
+  const arenaRadius = board.arenaRadius || 10;
+  const salt = (now % 9973) * 0.013;
+
+  const pieces = new Array(tiles.length);
+  const sparks = [];
+
+  for (let i = 0; i < tiles.length; i++) {
+    const tile = tiles[i];
+    const cx = useMorph ? morphA * tile.cxA + morphB * tile.cxB : tile.centroid.x;
+    const cy = useMorph ? morphA * tile.cyA + morphB * tile.cyB : tile.centroid.y;
+    const inArena = board.tileIds.has(tile.id);
+
+    const r1 = finaleHash(i * 3.17 + salt + 1);
+    const r2 = finaleHash(i * 5.41 + salt + 2);
+    const r3 = finaleHash(i * 7.89 + salt + 3);
+    const r4 = finaleHash(i * 11.13 + salt + 4);
+    const r5 = finaleHash(i * 13.37 + salt + 5);
+    const sign1 = r4 < 0.5 ? -1 : 1;
+    const sign2 = r5 < 0.5 ? -1 : 1;
+
+    const dxC = cx - arenaCx;
+    const dyC = cy - arenaCy;
+    const distC = Math.hypot(dxC, dyC) || 0.001;
+    const dxO = cx - originX;
+    const dyO = cy - originY;
+    const distO = Math.hypot(dxO, dyO) || 0.001;
+
+    // Blend radial vectors from arena center & winning click + slight organic scatter
+    const baseAngle = Math.atan2(
+      (dyC / distC) * 0.65 + (dyO / distO) * 0.35,
+      (dxC / distC) * 0.65 + (dxO / distO) * 0.35
+    );
+    const angle = baseAngle + (r2 - 0.5) * 0.58;
+
+    if (inArena) {
+      const isMine = board.mines.has(tile.id);
+      const centerBoost = 0.78 + 0.55 * (1 - Math.min(1, distC / (arenaRadius + 1)));
+      const speed = (17 + r1 * 19) * centerBoost;
+      const delay = 0.02 + distO * 0.011 + r3 * 0.04;
+      pieces[i] = {
+        inArena: true,
+        isMine,
+        delay,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - (6 + r2 * 10),
+        gravity: 24 + r3 * 12,
+        omega: sign1 * (3.2 + r1 * 4.8),
+        tiltSpeed: sign2 * (2.6 + r2 * 4.2),
+        popStrength: 0.24 + r3 * 0.28,
+        duration: 1.5 + r1 * 0.5,
+      };
+
+      // Spawn celebration embers from each mine tile
+      if (isMine && !reducedMotion) {
+        for (let k = 0; k < 4; k++) {
+          const sa = finaleHash(i * 17 + k * 23 + salt) * Math.PI * 2;
+          const sp = 10 + finaleHash(i * 29 + k * 7 + salt) * 20;
+          sparks.push({
+            x: cx,
+            y: cy,
+            vx: Math.cos(sa) * sp,
+            vy: Math.sin(sa) * sp - 4,
+            delay: delay * 0.7,
+            life: 0.75 + finaleHash(i * 19 + k * 11 + salt) * 0.55,
+            size: 0.22 + finaleHash(i * 31 + k * 5 + salt) * 0.22,
+            isGold: k % 2 === 0,
+            metatile: tile.metatile,
+          });
+        }
+      }
+    } else {
+      const distFromEdge = Math.max(0, distC - arenaRadius * 0.88);
+      const igniteDelay = 0.26 + Math.min(2.65, distFromEdge * 0.046) + r1 * 0.14;
+      const holdDur = 0.36 + r2 * 0.24;
+      const fallDelay = igniteDelay + holdDur;
+      pieces[i] = {
+        inArena: false,
+        isMine: false,
+        igniteDelay,
+        fallDelay,
+        vx: Math.cos(angle) * (1.2 + r3 * 2.4) + (r4 - 0.5) * 1.4,
+        vy0: -(0.7 + r2 * 1.5),
+        gravity: 9.5 + r1 * 6.5,
+        omega: sign1 * (1.1 + r3 * 2.3),
+        tiltSpeed: sign2 * (1.4 + r2 * 2.4),
+        fallDur: 1.35 + r1 * 0.5,
+        shiverPhase: r5 * Math.PI * 2,
+      };
+    }
+  }
+
+  // Extra radial burst sparks right at the winning click
+  if (!reducedMotion) {
+    for (let k = 0; k < 18; k++) {
+      const sa = (k / 18) * Math.PI * 2 + finaleHash(k * 9.3 + salt) * 0.25;
+      const sp = 14 + finaleHash(k * 15.7 + salt) * 24;
+      sparks.push({
+        x: originX,
+        y: originY,
+        vx: Math.cos(sa) * sp,
+        vy: Math.sin(sa) * sp - 5,
+        delay: 0,
+        life: 0.8 + finaleHash(k * 13.1 + salt) * 0.5,
+        size: 0.24 + finaleHash(k * 7.7 + salt) * 0.22,
+        isGold: k % 3 !== 0,
+        metatile: ["H", "P", "T", "F"][k % 4],
+      });
+    }
+  }
+
+  return {
+    startTime: now,
+    originX,
+    originY,
+    arenaCx,
+    arenaCy,
+    arenaRadius,
+    pieces,
+    sparks,
+    reducedMotion,
+  };
+}
 
 function drawFlagGlyph(ctx, cx, cy, size, color) {
   ctx.save();
@@ -82,21 +263,6 @@ const ROUTE_CAMERA = {
   papers: { tx: -2.6, ty: 1.8, rot: -0.06 },
   writing: { tx: 1.8, ty: 2.6, rot: 0.1 },
   chess: { tx: -2.2, ty: -2.1, rot: -0.09 },
-};
-
-const METATILE_COLORS = {
-  light: {
-    H: [2, 132, 199],
-    P: [180, 112, 48],
-    F: [71, 85, 105],
-    T: [15, 118, 110],
-  },
-  dark: {
-    H: [56, 189, 248],
-    P: [245, 178, 92],
-    F: [148, 163, 184],
-    T: [45, 212, 191],
-  },
 };
 
 function pointInPolygon(px, py, verts) {
@@ -181,6 +347,7 @@ export function EinsteinTiling({
   sweeperConfig = null,
   flagMode = false,
   zoomAction = null,
+  themePulse = null,
   onTileHover,
   onStatsChange,
   onViewChange,
@@ -325,6 +492,7 @@ export function EinsteinTiling({
     morphVal: HAT_MORPH,
     userTarget: null,
     sweeperBoard: null,
+    winFinale: null,
     drag: { active: false, moved: false, startX: 0, startY: 0, startTx: 0, startTy: 0 },
     pointer: { x: -9999, y: -9999, active: false },
     scrollY: 0,
@@ -350,6 +518,7 @@ export function EinsteinTiling({
   const wakeRef = useRef(() => {});
   const zoomCommandRef = useRef(() => {});
   const frameSweeperRef = useRef(() => {});
+  const themePulseRef = useRef(() => {});
 
   const emitSweeperState = (board) => {
     if (!board) {
@@ -375,11 +544,13 @@ export function EinsteinTiling({
     if (inspectMode && sweeperActive && patch.hasContinuum) {
       const board = createSweeperBoard(patch.tiles, sweeperConfig || { presetId: "standard", seed: 0 });
       s.sweeperBoard = board;
+      s.winFinale = null;
       emitSweeperState(board);
       frameSweeperRef.current(board);
       wakeRef.current();
     } else if (s.sweeperBoard) {
       s.sweeperBoard = null;
+      s.winFinale = null;
       emitSweeperState(null);
       wakeRef.current();
     }
@@ -634,20 +805,34 @@ export function EinsteinTiling({
       const hoverRadius = patch.avgRadius * (isInspect ? 3.0 : 3.6);
       const hoverRadius2 = hoverRadius * hoverRadius;
 
-      const isLight = curTheme === "light";
-      const accentRGB = isLight ? [2, 132, 199] : [56, 189, 248];
-      const mutedRGB = isLight ? [17, 17, 17] : [244, 244, 245];
-      const metaPalette = METATILE_COLORS[isLight ? "light" : "dark"];
+      const themeCfg = THEME_TILING[curTheme] || THEME_TILING.dark;
+      const isLight = themeCfg.isLightSurface;
+      const accentRGB = themeCfg.accent;
+      const mutedRGB = themeCfg.muted;
+      const metaPalette = themeCfg.metatiles;
+      const finalePalette = themeCfg.finaleColors || metaPalette;
       const secretId = isInspect && !isUnlocked && curSecret ? curSecret.id : -1;
       const shimmerPulse = showSecretShimmer ? 0.5 + 0.5 * Math.sin(now * 0.0024) : 0;
+
+      const finale = isSweeper && board.status === "won" ? s.winFinale : null;
+      const finaleT = finale ? Math.max(0, (now - finale.startTime) / 1000) : 0;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
       const parallaxY = isInspect ? 0 : -s.scrollY * 0.07;
 
+      let shakeX = 0;
+      let shakeY = 0;
+      if (finale && !finale.reducedMotion && finaleT < 0.34) {
+        const shakeAmp = Math.exp(-finaleT * 12.5) * 5.4;
+        shakeX = Math.sin(finaleT * 68) * shakeAmp;
+        shakeY = Math.cos(finaleT * 54) * shakeAmp;
+        keepRunning = true;
+      }
+
       ctx.save();
-      ctx.translate(width / 2, height / 2 + parallaxY);
+      ctx.translate(width / 2 + shakeX, height / 2 + parallaxY + shakeY);
       ctx.rotate(cam.rot);
       ctx.scale(scale, scale);
       ctx.translate(-cam.tx, -cam.ty);
@@ -687,7 +872,7 @@ export function EinsteinTiling({
         }
       }
       const sweeperGlyphs = isSweeper ? [] : null;
-      const numPalette = SWEEPER_NUM_COLORS[isLight ? "light" : "dark"];
+      const numPalette = themeCfg.sweeperNums;
       const flagColor = isLight ? "#d97706" : "#fbbf24";
       const mineColor = isLight ? "#e11d48" : "#fb7185";
       const roseRGB = isLight ? [225, 29, 72] : [251, 113, 133];
@@ -698,7 +883,100 @@ export function EinsteinTiling({
         const cx = useMorph ? morphA * tile.cxA + morphB * tile.cxB : tile.centroid.x;
         const cy = useMorph ? morphA * tile.cyA + morphB * tile.cyB : tile.centroid.y;
 
-        if (cx < minVisX || cx > maxVisX || cy < minVisY || cy > maxVisY) {
+        // Victory finale physics: arena explodes outward, surrounding tiles ignite in color and fall into the void
+        let fDx = 0;
+        let fDy = 0;
+        let fRot = 0;
+        let fScaleX = 1;
+        let fScaleY = 1;
+        let fAlpha = 1;
+        let fActive = false;
+        let fColorize = 0;
+        let fFlash = 0;
+        let fMineGlow = false;
+        let fGlyphAlpha = 1;
+
+        if (finale && finale.pieces[i]) {
+          const p = finale.pieces[i];
+          if (finale.reducedMotion) {
+            const fadeStart = p.inArena ? 0.15 : p.igniteDelay;
+            const fadeDur = 1.4;
+            if (finaleT >= fadeStart) {
+              const u = (finaleT - fadeStart) / fadeDur;
+              if (u >= 1) continue;
+              fColorize = 1;
+              fAlpha = 1 - u * u;
+              fGlyphAlpha = Math.max(0, 1 - u * 2.5);
+              fActive = true;
+              keepRunning = true;
+            } else {
+              keepRunning = true;
+            }
+          } else if (p.inArena) {
+            if (finaleT >= p.delay) {
+              const et = finaleT - p.delay;
+              if (et >= p.duration) continue;
+              const u = et / p.duration;
+              fDx = p.vx * et;
+              fDy = p.vy * et + 0.5 * p.gravity * et * et;
+              fRot = p.omega * et;
+              // Pop briefly toward viewer at blast, then shrink into distance
+              const pop = 1 + p.popStrength * Math.exp(-et * 4.5);
+              const shrink = 1 / (1 + et * et * 0.85);
+              const sVal = pop * shrink;
+              const tumble = Math.cos(p.tiltSpeed * et);
+              fScaleX = sVal;
+              fScaleY = sVal * (Math.abs(tumble) < 0.14 ? (tumble < 0 ? -0.14 : 0.14) : tumble);
+              fAlpha = Math.max(0, 1 - Math.pow(u, 1.8));
+              fColorize = 1;
+              fFlash = Math.exp(-et * 6.5);
+              fMineGlow = p.isMine;
+              fGlyphAlpha = Math.max(0, 1 - et / 0.34);
+              fActive = true;
+              keepRunning = true;
+            } else {
+              // Brief pre-blast tension flash
+              fFlash = Math.max(0, 1 - (p.delay - finaleT) / 0.12) * 0.45;
+              keepRunning = true;
+            }
+          } else {
+            if (finaleT >= p.fallDelay) {
+              const ft = finaleT - p.fallDelay;
+              if (ft >= p.fallDur) continue;
+              const u = ft / p.fallDur;
+              fDx = p.vx * ft;
+              fDy = p.vy0 * ft + 0.5 * p.gravity * ft * ft;
+              fRot = p.omega * ft * (0.45 + ft * 0.45);
+              const depth = 1 / (1 + ft * ft * 1.25);
+              const tumble = Math.cos(p.tiltSpeed * ft);
+              fScaleX = depth;
+              fScaleY = depth * (Math.abs(tumble) < 0.14 ? (tumble < 0 ? -0.14 : 0.14) : tumble);
+              fAlpha = Math.max(0, 1 - Math.pow(u, 1.55));
+              fColorize = 1;
+              fActive = true;
+              keepRunning = true;
+            } else if (finaleT >= p.igniteDelay) {
+              const lt = finaleT - p.igniteDelay;
+              const holdSpan = Math.max(0.08, p.fallDelay - p.igniteDelay);
+              const heat = Math.min(1, lt / holdSpan);
+              fColorize = Math.min(1, lt / 0.14);
+              fFlash = Math.exp(-lt * 7.5);
+              // Subtle fracture shiver right before detaching into the void
+              const shiver = heat * heat * 0.085;
+              fDx = Math.sin(finaleT * 46 + p.shiverPhase) * shiver;
+              fDy = Math.cos(finaleT * 52 + p.shiverPhase) * shiver;
+              fActive = true;
+              keepRunning = true;
+            } else {
+              // Still awaiting the expanding color wave
+              keepRunning = true;
+            }
+          }
+        }
+
+        const drawCx = cx + fDx;
+        const drawCy = cy + fDy;
+        if (drawCx < minVisX || drawCx > maxVisX || drawCy < minVisY || drawCy > maxVisY) {
           if (energies[i] > 0.001) {
             energies[i] *= 0.85;
             if (energies[i] > 0.001) keepRunning = true;
@@ -707,13 +985,13 @@ export function EinsteinTiling({
           continue;
         }
 
-        if (cx >= screenMinX && cx <= screenMaxX && cy >= screenMinY && cy <= screenMaxY) {
+        if (drawCx >= screenMinX && drawCx <= screenMaxX && drawCy >= screenMinY && drawCy <= screenMaxY) {
           visibleCount++;
         }
 
         let targetEnergy = 0;
         let isExact = false;
-        if (ptrPat) {
+        if (ptrPat && !finale) {
           const dx = ptrPat.x - cx;
           const dy = ptrPat.y - cy;
           const d2 = dx * dx + dy * dy;
@@ -770,35 +1048,55 @@ export function EinsteinTiling({
         const readingCalm = 1 - (1 - cam.inspectBlend) * (0.45 * (1 - centerNorm));
 
         const useCachedPath = !useMorph && tile.path;
-        if (!useCachedPath) {
-          ctx.beginPath();
-          if (useMorph) {
-            const { vxA, vyA, vxB, vyB } = tile;
-            ctx.moveTo(morphA * vxA[0] + morphB * vxB[0], morphA * vyA[0] + morphB * vyB[0]);
-            for (let k = 1; k < 13; k++) {
-              ctx.lineTo(morphA * vxA[k] + morphB * vxB[k], morphA * vyA[k] + morphB * vyB[k]);
-            }
-          } else {
-            const verts = tile.vertices;
-            ctx.moveTo(verts[0].x, verts[0].y);
-            for (let k = 1; k < verts.length; k++) {
-              ctx.lineTo(verts[k].x, verts[k].y);
-            }
-          }
-          ctx.closePath();
-        }
-
         const activeColorMode = cam.inspectBlend > 0.05 && isUnlocked ? curColorMode : "minimal";
         const pulseRGB = ripple > e && rippleRGB ? rippleRGB : accentRGB;
 
         let fillStyle = null;
         let strokeRGB = tile.reflected ? accentRGB : mutedRGB;
-        let strokeAlpha = tile.reflected
-          ? (isLight ? 0.21 : 0.16)
-          : (isLight ? 0.095 : 0.075);
+        let strokeAlpha = tile.reflected ? themeCfg.refAlpha : themeCfg.baseAlpha;
         let extraLineWidth = 0;
 
-        if (isSweeper) {
+        if (isSweeper && finale && fColorize > 0.01) {
+          const rgb = fMineGlow ? amberRGB : finalePalette[tile.metatile] || accentRGB;
+          const baseFill = (tile.reflected ? 0.3 : 0.21) + fFlash * 0.24;
+          fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(baseFill * fColorize).toFixed(3)})`;
+          strokeRGB = rgb;
+          strokeAlpha = Math.min(0.95, (0.64 + fFlash * 0.32) * fColorize + (1 - fColorize) * 0.1);
+          extraLineWidth = 0.35 + fFlash * 0.65;
+          if (board.tileIds.has(tile.id) && fGlyphAlpha > 0.04) {
+            if (board.flagged.has(tile.id)) {
+              sweeperGlyphs.push({
+                type: "flag",
+                cx,
+                cy,
+                color: flagColor,
+                dx: fDx,
+                dy: fDy,
+                rot: fRot,
+                scaleX: fScaleX,
+                scaleY: fScaleY,
+                alpha: fGlyphAlpha * fAlpha,
+              });
+            } else if (board.revealed.has(tile.id)) {
+              const count = board.counts.get(tile.id) || 0;
+              if (count > 0) {
+                sweeperGlyphs.push({
+                  type: "num",
+                  cx,
+                  cy,
+                  value: String(count),
+                  color: numPalette[Math.min(6, count)] || numPalette[6],
+                  dx: fDx,
+                  dy: fDy,
+                  rot: fRot,
+                  scaleX: fScaleX,
+                  scaleY: fScaleY,
+                  alpha: fGlyphAlpha * fAlpha,
+                });
+              }
+            }
+          }
+        } else if (isSweeper) {
           const inArena = board.tileIds.has(tile.id);
           if (!inArena) {
             strokeRGB = mutedRGB;
@@ -829,7 +1127,7 @@ export function EinsteinTiling({
               sweeperGlyphs.push({ type: "mine", cx, cy, color: mineColor });
             } else if (isRevealed) {
               const count = board.counts.get(tile.id) || 0;
-              fillStyle = isLight ? "rgba(248, 247, 244, 0.78)" : "rgba(9, 9, 11, 0.72)";
+              fillStyle = themeCfg.revealedFill;
               if (ripple > 0.02) {
                 fillStyle = `rgba(${pulseRGB[0]}, ${pulseRGB[1]}, ${pulseRGB[2]}, ${(ripple * 0.12).toFixed(3)})`;
               } else if (isExact && count > 0) {
@@ -931,6 +1229,34 @@ export function EinsteinTiling({
           }
         }
 
+        const needsTransform = fActive && (fDx !== 0 || fDy !== 0 || fRot !== 0 || fScaleX !== 1 || fScaleY !== 1 || fAlpha < 0.999);
+        if (needsTransform) {
+          ctx.save();
+          ctx.globalAlpha = fAlpha;
+          ctx.translate(cx + fDx, cy + fDy);
+          if (fRot !== 0) ctx.rotate(fRot);
+          if (fScaleX !== 1 || fScaleY !== 1) ctx.scale(fScaleX, fScaleY);
+          ctx.translate(-cx, -cy);
+        }
+
+        if (!useCachedPath) {
+          ctx.beginPath();
+          if (useMorph) {
+            const { vxA, vyA, vxB, vyB } = tile;
+            ctx.moveTo(morphA * vxA[0] + morphB * vxB[0], morphA * vyA[0] + morphB * vyB[0]);
+            for (let k = 1; k < 13; k++) {
+              ctx.lineTo(morphA * vxA[k] + morphB * vxB[k], morphA * vyA[k] + morphB * vyB[k]);
+            }
+          } else {
+            const verts = tile.vertices;
+            ctx.moveTo(verts[0].x, verts[0].y);
+            for (let k = 1; k < verts.length; k++) {
+              ctx.lineTo(verts[k].x, verts[k].y);
+            }
+          }
+          ctx.closePath();
+        }
+
         if (fillStyle) {
           ctx.fillStyle = fillStyle;
           if (useCachedPath) ctx.fill(tile.path);
@@ -945,15 +1271,20 @@ export function EinsteinTiling({
             (isSecretLine ? 0.35 : 0) +
             extraLineWidth) *
           zoomLineScale;
-        ctx.strokeStyle = `rgba(${strokeRGB[0]}, ${strokeRGB[1]}, ${strokeRGB[2]}, ${Math.min(0.9, strokeAlpha).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${strokeRGB[0]}, ${strokeRGB[1]}, ${strokeRGB[2]}, ${Math.min(0.95, strokeAlpha).toFixed(3)})`;
         ctx.lineWidth = baseLineWidth / scale;
         if (useCachedPath) ctx.stroke(tile.path);
         else ctx.stroke();
+
+        if (needsTransform) {
+          ctx.restore();
+        }
       }
 
       // Sweeper arena outer perimeter + crisp numbers / flags / mines overlay
       if (isSweeper) {
-        if (board.borderEdges.length > 0) {
+        const borderFade = finale ? Math.max(0, 1 - finaleT / 0.34) : 1;
+        if (board.borderEdges.length > 0 && borderFade > 0.01) {
           ctx.beginPath();
           for (let i = 0; i < board.borderEdges.length; i++) {
             const seg = board.borderEdges[i];
@@ -961,11 +1292,13 @@ export function EinsteinTiling({
             ctx.lineTo(morphA * seg.ax1 + morphB * seg.bx1, morphA * seg.ay1 + morphB * seg.by1);
           }
           const borderRGB =
-            board.status === "won" ? accentRGB : board.status === "lost" ? roseRGB : mutedRGB;
-          ctx.strokeStyle = `rgba(${borderRGB[0]}, ${borderRGB[1]}, ${borderRGB[2]}, ${
-            board.status === "won" || board.status === "lost" ? 0.72 : isLight ? 0.52 : 0.46
-          })`;
-          ctx.lineWidth = (2.1 * zoomLineScale) / scale;
+            board.status === "won" ? amberRGB : board.status === "lost" ? roseRGB : mutedRGB;
+          const borderAlpha =
+            (board.status === "won" || board.status === "lost" ? 0.8 : isLight ? 0.52 : 0.46) *
+            borderFade *
+            borderFade;
+          ctx.strokeStyle = `rgba(${borderRGB[0]}, ${borderRGB[1]}, ${borderRGB[2]}, ${borderAlpha.toFixed(3)})`;
+          ctx.lineWidth = ((finale ? 2.8 : 2.1) * zoomLineScale) / scale;
           ctx.lineCap = "round";
           ctx.stroke();
         }
@@ -978,6 +1311,15 @@ export function EinsteinTiling({
           ctx.font = `600 ${Math.round(0.92 * textScale)}px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
           for (let i = 0; i < sweeperGlyphs.length; i++) {
             const g = sweeperGlyphs[i];
+            const hasGTransform = g.dx || g.dy || g.rot || (g.alpha != null && g.alpha < 0.999);
+            if (hasGTransform) {
+              ctx.save();
+              ctx.globalAlpha = g.alpha ?? 1;
+              ctx.translate(g.cx + (g.dx || 0), g.cy + (g.dy || 0));
+              if (g.rot) ctx.rotate(g.rot);
+              if (g.scaleX != null && g.scaleY != null) ctx.scale(g.scaleX, g.scaleY);
+              ctx.translate(-g.cx, -g.cy);
+            }
             if (g.type === "num") {
               ctx.save();
               ctx.translate(g.cx, g.cy + 0.03);
@@ -1000,6 +1342,34 @@ export function EinsteinTiling({
             } else if (g.type === "mine") {
               drawMineGlyph(ctx, g.cx, g.cy, glyphSize, g.color);
             }
+            if (hasGTransform) {
+              ctx.restore();
+            }
+          }
+        }
+
+        // Celebration sparks bursting from the exploded arena
+        if (finale && finale.sparks.length > 0 && finaleT < 1.8) {
+          for (let i = 0; i < finale.sparks.length; i++) {
+            const sp = finale.sparks[i];
+            if (finaleT < sp.delay) {
+              keepRunning = true;
+              continue;
+            }
+            const st = finaleT - sp.delay;
+            if (st >= sp.life) continue;
+            keepRunning = true;
+            const u = st / sp.life;
+            const drag = (1 - Math.exp(-st * 2.2)) / 2.2;
+            const sx = sp.x + sp.vx * drag;
+            const sy = sp.y + sp.vy * drag + 0.5 * 14 * st * st;
+            const rgb = sp.isGold ? amberRGB : finalePalette[sp.metatile] || accentRGB;
+            const alpha = (1 - u) * (1 - u) * 0.92;
+            const radius = sp.size * (1 - u * 0.55);
+            ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+            ctx.fill();
           }
         }
       }
@@ -1087,6 +1457,41 @@ export function EinsteinTiling({
       schedule();
     };
 
+    themePulseRef.current = ({ x, y, isBlueprint, targetTheme }) => {
+      if (s.reducedMotion) return;
+      const scale = s.camera.zoom || getBaseScale();
+      const pt = screenToPattern(x, y, scale);
+      const viewDiag = Math.hypot(width, height) / scale;
+      const cfg = THEME_TILING[targetTheme || propsRef.current.theme] || THEME_TILING.dark;
+      if (isBlueprint) {
+        spawnRipple(x, y, {
+          pt,
+          rgb: cfg.accent,
+          speed: Math.max(24, viewDiag * 0.85),
+          band: Math.max(2.6, viewDiag * 0.07),
+          maxDist: viewDiag * 1.3,
+          strength: 0.95,
+        });
+        spawnRipple(x, y, {
+          pt,
+          rgb: cfg.muted,
+          speed: Math.max(15, viewDiag * 0.55),
+          band: Math.max(3.0, viewDiag * 0.08),
+          maxDist: viewDiag * 1.35,
+          strength: 0.65,
+        });
+      } else {
+        spawnRipple(x, y, {
+          pt,
+          rgb: cfg.accent,
+          speed: Math.max(22, viewDiag * 0.75),
+          band: Math.max(2.4, viewDiag * 0.065),
+          maxDist: viewDiag * 1.25,
+          strength: 0.65,
+        });
+      }
+    };
+
     const handleSweeperAction = (clientX, clientY, isFlagAction) => {
       const board = s.sweeperBoard;
       if (!board) return;
@@ -1095,7 +1500,8 @@ export function EinsteinTiling({
       const hit = findTileAt(pt.x, pt.y);
       if (!hit || !board.tileIds.has(hit.tile.id)) return;
 
-      const isLight = propsRef.current.theme === "light";
+      const themeCfg = THEME_TILING[propsRef.current.theme] || THEME_TILING.dark;
+      const isLight = themeCfg.isLightSurface;
       if (isFlagAction) {
         const nextBoard = toggleSweeperFlag(board, hit.tile.id);
         if (nextBoard !== board) {
@@ -1112,16 +1518,29 @@ export function EinsteinTiling({
       emitSweeperState(res.board);
 
       if (res.event === "win") {
-        const sky = isLight ? [2, 132, 199] : [56, 189, 248];
         const gold = isLight ? [217, 119, 6] : [251, 191, 36];
-        spawnRipple(clientX, clientY, { pt: { x: hit.cx, y: hit.cy }, rgb: gold, strength: 1.0, speed: 24, band: 2.8, maxDist: 65 });
-        spawnRipple(clientX, clientY, { pt: { x: hit.cx, y: hit.cy }, rgb: sky, strength: 0.95, speed: 15, band: 3.4, maxDist: 70 });
+        const useMorphNow = Boolean(patch.hasContinuum && Math.abs(s.morphVal - HAT_MORPH) > 0.0004);
+        const thetaNow = s.morphVal * (Math.PI / 2);
+        const mA = 2 * Math.sin(thetaNow);
+        const mB = 2 * Math.cos(thetaNow);
+        s.winFinale = createSweeperWinFinale(
+          patch.tiles,
+          res.board,
+          hit.cx,
+          hit.cy,
+          mA,
+          mB,
+          useMorphNow,
+          performance.now(),
+          s.reducedMotion
+        );
+        spawnRipple(clientX, clientY, { pt: { x: hit.cx, y: hit.cy }, rgb: gold, strength: 1.0, speed: 26, band: 3.0, maxDist: 85 });
+        spawnRipple(clientX, clientY, { pt: { x: hit.cx, y: hit.cy }, rgb: themeCfg.accent, strength: 0.95, speed: 17, band: 3.6, maxDist: 90 });
       } else if (res.event === "loss") {
         const rose = isLight ? [225, 29, 72] : [251, 113, 133];
         spawnRipple(clientX, clientY, { pt: { x: hit.cx, y: hit.cy }, rgb: rose, strength: 1.0, speed: 22, band: 2.8, maxDist: 55 });
       } else if (res.newlyRevealed.length >= 4) {
-        const sky = isLight ? [2, 132, 199] : [56, 189, 248];
-        spawnRipple(clientX, clientY, { pt: { x: hit.cx, y: hit.cy }, rgb: sky, strength: 0.55, speed: 20, band: 2.2, maxDist: 28 });
+        spawnRipple(clientX, clientY, { pt: { x: hit.cx, y: hit.cy }, rgb: themeCfg.accent, strength: 0.55, speed: 20, band: 2.2, maxDist: 28 });
       }
       schedule();
     };
@@ -1145,7 +1564,7 @@ export function EinsteinTiling({
       const hit = findTileAt(pt.x, pt.y);
       const clickX = hit ? hit.cx : pt.x;
       const clickY = hit ? hit.cy : pt.y;
-      const isLight = curTheme === "light";
+      const isLight = (THEME_TILING[curTheme] || THEME_TILING.dark).isLightSurface;
 
       if (hit && hit.tile.id === curSecret.id) {
         const winRGB = isLight ? [2, 132, 199] : [56, 189, 248];
@@ -1363,6 +1782,7 @@ export function EinsteinTiling({
       wakeRef.current = () => {};
       zoomCommandRef.current = () => {};
       frameSweeperRef.current = () => {};
+      themePulseRef.current = () => {};
       if (s.rafId) cancelAnimationFrame(s.rafId);
       s.rafId = 0;
       document.body.style.cursor = "";
@@ -1384,6 +1804,12 @@ export function EinsteinTiling({
       zoomCommandRef.current(zoomAction.type);
     }
   }, [zoomAction]);
+
+  useEffect(() => {
+    if (themePulse) {
+      themePulseRef.current(themePulse);
+    }
+  }, [themePulse]);
 
   useEffect(() => {
     const s = stateRef.current;

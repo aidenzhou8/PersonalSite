@@ -40,6 +40,110 @@
   --theme-vignette: rgba(17, 17, 17, 0.035);
 }
 
+/* Secret theme previews: Chalkboard, Cobalt Blueprint, Risograph, Total Eclipse */
+[data-theme="chalkboard"] {
+  --theme-bg: #183026;
+  --theme-bg-alt: #13271f;
+  --theme-bg-wash: rgba(24, 48, 38, 0.76);
+  --theme-text: #f3f1e8;
+  --theme-text-muted: #c2cfc7;
+  --theme-text-dim: #889e92;
+  --theme-accent: #f3d26b;
+  --theme-accent-muted: #fae190;
+  --theme-border: rgba(243, 210, 107, 0.32);
+  --theme-border-subtle: rgba(243, 241, 232, 0.14);
+  --theme-surface: rgba(243, 241, 232, 0.09);
+  --theme-surface-hover: rgba(243, 241, 232, 0.06);
+  --theme-hud-bg: rgba(19, 39, 31, 0.88);
+  --theme-hud-border: rgba(243, 241, 232, 0.18);
+  --theme-vignette: rgba(8, 18, 14, 0.45);
+}
+
+[data-theme="cobalt"] {
+  --theme-bg: #104296;
+  --theme-bg-alt: #0c367d;
+  --theme-bg-wash: rgba(16, 66, 150, 0.72);
+  --theme-text: #ffffff;
+  --theme-text-muted: #d6e6ff;
+  --theme-text-dim: #9ec0f5;
+  --theme-accent: #ffffff;
+  --theme-accent-muted: #dbeafe;
+  --theme-border: rgba(255, 255, 255, 0.34);
+  --theme-border-subtle: rgba(255, 255, 255, 0.18);
+  --theme-surface: rgba(255, 255, 255, 0.12);
+  --theme-surface-hover: rgba(255, 255, 255, 0.08);
+  --theme-hud-bg: rgba(12, 54, 125, 0.88);
+  --theme-hud-border: rgba(255, 255, 255, 0.24);
+  --theme-vignette: rgba(6, 26, 68, 0.42);
+}
+
+[data-theme="risograph"] {
+  --theme-bg: #f0e6d2;
+  --theme-bg-alt: #e7dbc2;
+  --theme-bg-wash: rgba(240, 230, 210, 0.78);
+  --theme-text: #1c1917;
+  --theme-text-muted: #4c453e;
+  --theme-text-dim: #7c7267;
+  --theme-accent: #c83e2b;
+  --theme-accent-muted: #a63222;
+  --theme-border: rgba(200, 62, 43, 0.28);
+  --theme-border-subtle: rgba(28, 25, 23, 0.11);
+  --theme-surface: rgba(28, 25, 23, 0.065);
+  --theme-surface-hover: rgba(28, 25, 23, 0.045);
+  --theme-hud-bg: rgba(240, 230, 210, 0.88);
+  --theme-hud-border: rgba(28, 25, 23, 0.14);
+  --theme-vignette: rgba(28, 25, 23, 0.045);
+}
+
+[data-theme="eclipse"] {
+  --theme-bg: #030305;
+  --theme-bg-alt: #000002;
+  --theme-bg-wash: rgba(3, 3, 5, 0.78);
+  --theme-text: #faf7f0;
+  --theme-text-muted: #b8b0a2;
+  --theme-text-dim: #787166;
+  --theme-accent: #f59e0b;
+  --theme-accent-muted: #fbbf24;
+  --theme-border: rgba(245, 158, 11, 0.3);
+  --theme-border-subtle: rgba(250, 247, 240, 0.1);
+  --theme-surface: rgba(250, 247, 240, 0.065);
+  --theme-surface-hover: rgba(250, 247, 240, 0.045);
+  --theme-hud-bg: rgba(5, 5, 8, 0.88);
+  --theme-hud-border: rgba(245, 158, 11, 0.2);
+  --theme-vignette: rgba(0, 0, 0, 0.55);
+}
+
+/* Hold-to-eclipse circular ring animation on theme button */
+@keyframes theme-hold-ring {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.theme-hold-ring {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: theme-hold-ring 560ms linear 90ms forwards;
+}
+
+/* Radial theme wipe via View Transitions API */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;
@@ -93,8 +197,28 @@
   animation: page-enter 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes void-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-void-reveal {
+  opacity: 0;
+  animation: void-reveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) 2.2s forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-page-enter {
+    animation: none;
+  }
+  .animate-void-reveal {
+    opacity: 1;
     animation: none;
   }
 }
