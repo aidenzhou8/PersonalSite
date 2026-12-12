@@ -1,8 +1,130 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { HAT_OUTLINE, generateEinsteinContinuum, generateEinsteinTiles } from "./einsteinPattern";
-import { createSweeperBoard, revealSweeperTile, toggleSweeperFlag } from "./aperiodicSweeper";
+import {
+  createSweeperBoard,
+  getActiveSweeperCounts,
+  getActiveSweeperNeighbors,
+  revealSweeperTile,
+  toggleSweeperFlag,
+} from "./aperiodicSweeper";
 
 const HAT_MORPH = 1 / 3;
+
+// Non-collinear anchor vertices on Tile(a, b) with large area across all t in [0, 1]
+const VC_I0 = 1;
+const VC_I1 = 6;
+const VC_I2 = 10;
+
+function minEdgeDistPoly(px, py, pts) {
+  let best = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l2 = dx * dx + dy * dy;
+    if (l2 < 1e-10) continue;
+    const u = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2));
+    const d = Math.hypot(px - (a.x + u * dx), py - (a.y + u * dy));
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function pointInPts(px, py, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i].x;
+    const yi = pts[i].y;
+    const xj = pts[j].x;
+    const yj = pts[j].y;
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * Precompute smooth interior visual-center barycentric weights (on vertices [1, 6, 10])
+ * and inscribed clearance radius across the entire Tile(a, b) continuum t in [0, 1].
+ * Barycentric coordinates are invariant under rotations, translations, and reflections,
+ * so every tile's visual center is computed in O(1) per frame.
+ */
+function buildVisualCenterLUT(tile0, steps = 64) {
+  if (!tile0 || !tile0.vxA) return null;
+  const lut = new Array(steps + 1);
+  const grid = 28;
+  const pts = new Array(13);
+
+  for (let s = 0; s <= steps; s++) {
+    const m = s / steps;
+    const th = m * (Math.PI / 2);
+    const A = 2 * Math.sin(th);
+    const B = 2 * Math.cos(th);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let k = 0; k < 13; k++) {
+      const x = A * tile0.vxA[k] + B * tile0.vxB[k];
+      const y = A * tile0.vyA[k] + B * tile0.vyB[k];
+      pts[k] = { x, y };
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+
+    let wx = 0;
+    let wy = 0;
+    let wsum = 0;
+    for (let ix = 0; ix <= grid; ix++) {
+      const x = minX + (maxX - minX) * ((ix + 0.5) / (grid + 1));
+      for (let iy = 0; iy <= grid; iy++) {
+        const y = minY + (maxY - minY) * ((iy + 0.5) / (grid + 1));
+        if (!pointInPts(x, y, pts)) continue;
+        const d = minEdgeDistPoly(x, y, pts);
+        const d2 = d * d;
+        const w = d2 * d2 * d2; // d^6 smooth interior weighting
+        wx += x * w;
+        wy += y * w;
+        wsum += w;
+      }
+    }
+
+    const vx = wsum > 0 ? wx / wsum : A * tile0.cxA + B * tile0.cxB;
+    const vy = wsum > 0 ? wy / wsum : A * tile0.cyA + B * tile0.cyB;
+    const r = minEdgeDistPoly(vx, vy, pts);
+
+    const p0 = pts[VC_I0];
+    const p1 = pts[VC_I1];
+    const p2 = pts[VC_I2];
+    const det = (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y);
+    const w1 = ((vx - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (vy - p0.y)) / det;
+    const w2 = ((p1.x - p0.x) * (vy - p0.y) - (vx - p0.x) * (p1.y - p0.y)) / det;
+    const w0 = 1 - w1 - w2;
+    lut[s] = { w0, w1, w2, r };
+  }
+  return lut;
+}
+
+function sampleVisualCenter(lut, morphVal) {
+  if (!lut || lut.length === 0) return null;
+  const maxIdx = lut.length - 1;
+  const f = Math.max(0, Math.min(1, morphVal)) * maxIdx;
+  const i0 = Math.floor(f);
+  const i1 = Math.min(maxIdx, i0 + 1);
+  const u = f - i0;
+  const a = lut[i0];
+  const b = lut[i1];
+  return {
+    w0: a.w0 + (b.w0 - a.w0) * u,
+    w1: a.w1 + (b.w1 - a.w1) * u,
+    w2: a.w2 + (b.w2 - a.w2) * u,
+    r: a.r + (b.r - a.r) * u,
+  };
+}
 
 const THEME_TILING = {
   light: {
@@ -439,6 +561,11 @@ export function EinsteinTiling({
     };
   }, [level]);
 
+  const visualCenterLut = useMemo(
+    () => (patch.hasContinuum && patch.tiles.length > 0 ? buildVisualCenterLUT(patch.tiles[0], 64) : null),
+    [patch]
+  );
+
   const secretTile = useMemo(() => {
     if (!patch.candidates.length) return null;
     const idx = Math.abs(secretSeed) % patch.candidates.length;
@@ -863,12 +990,17 @@ export function EinsteinTiling({
       const zoomLineScale = Math.min(1, Math.max(0.52, scale / 28));
       const hitRadius2 = patch.avgRadius * patch.avgRadius * 1.45;
 
-      // In Sweeper mode, highlight exact edge-neighbors when hovering a revealed numbered tile
+      const activeNeighbors = isSweeper ? getActiveSweeperNeighbors(board, s.morphVal) : null;
+      const activeCounts = isSweeper ? getActiveSweeperCounts(board, s.morphVal) : null;
+      const vcSample = isSweeper && visualCenterLut ? sampleVisualCenter(visualCenterLut, s.morphVal) : null;
+      const glyphScale = vcSample ? Math.min(1.06, Math.max(0.62, vcSample.r / 0.62)) : 1;
+
+      // In Sweeper mode, highlight exact active edge-neighbors when hovering a revealed numbered tile
       let nbHighlightSet = null;
       if (isSweeper && s.hoveredId >= 0 && board.revealed.has(s.hoveredId)) {
-        const c = board.counts.get(s.hoveredId) || 0;
+        const c = activeCounts.get(s.hoveredId) || 0;
         if (c > 0) {
-          nbHighlightSet = new Set(board.neighbors.get(s.hoveredId) || []);
+          nbHighlightSet = new Set(activeNeighbors.get(s.hoveredId) || []);
         }
       }
       const sweeperGlyphs = isSweeper ? [] : null;
@@ -882,6 +1014,18 @@ export function EinsteinTiling({
         const tile = tiles[i];
         const cx = useMorph ? morphA * tile.cxA + morphB * tile.cxB : tile.centroid.x;
         const cy = useMorph ? morphA * tile.cyA + morphB * tile.cyB : tile.centroid.y;
+        let gx = cx;
+        let gy = cy;
+        if (vcSample && tile.vxA) {
+          gx =
+            vcSample.w0 * (morphA * tile.vxA[VC_I0] + morphB * tile.vxB[VC_I0]) +
+            vcSample.w1 * (morphA * tile.vxA[VC_I1] + morphB * tile.vxB[VC_I1]) +
+            vcSample.w2 * (morphA * tile.vxA[VC_I2] + morphB * tile.vxB[VC_I2]);
+          gy =
+            vcSample.w0 * (morphA * tile.vyA[VC_I0] + morphB * tile.vyB[VC_I0]) +
+            vcSample.w1 * (morphA * tile.vyA[VC_I1] + morphB * tile.vyB[VC_I1]) +
+            vcSample.w2 * (morphA * tile.vyA[VC_I2] + morphB * tile.vyB[VC_I2]);
+        }
 
         // Victory finale physics: arena explodes outward, surrounding tiles ignite in color and fall into the void
         let fDx = 0;
@@ -1069,6 +1213,8 @@ export function EinsteinTiling({
                 type: "flag",
                 cx,
                 cy,
+                gx,
+                gy,
                 color: flagColor,
                 dx: fDx,
                 dy: fDy,
@@ -1078,12 +1224,14 @@ export function EinsteinTiling({
                 alpha: fGlyphAlpha * fAlpha,
               });
             } else if (board.revealed.has(tile.id)) {
-              const count = board.counts.get(tile.id) || 0;
+              const count = activeCounts.get(tile.id) || 0;
               if (count > 0) {
                 sweeperGlyphs.push({
                   type: "num",
                   cx,
                   cy,
+                  gx,
+                  gy,
                   value: String(count),
                   color: numPalette[Math.min(6, count)] || numPalette[6],
                   dx: fDx,
@@ -1119,14 +1267,14 @@ export function EinsteinTiling({
               strokeRGB = roseRGB;
               strokeAlpha = 0.85;
               extraLineWidth = 0.6;
-              sweeperGlyphs.push({ type: "mine", cx, cy, color: mineColor });
+              sweeperGlyphs.push({ type: "mine", cx, cy, gx, gy, color: mineColor });
             } else if (isLost && isMine && !isFlagged) {
               fillStyle = `rgba(${roseRGB[0]}, ${roseRGB[1]}, ${roseRGB[2]}, ${isLight ? 0.11 : 0.14})`;
               strokeRGB = roseRGB;
               strokeAlpha = 0.55;
-              sweeperGlyphs.push({ type: "mine", cx, cy, color: mineColor });
+              sweeperGlyphs.push({ type: "mine", cx, cy, gx, gy, color: mineColor });
             } else if (isRevealed) {
-              const count = board.counts.get(tile.id) || 0;
+              const count = activeCounts.get(tile.id) || 0;
               fillStyle = themeCfg.revealedFill;
               if (ripple > 0.02) {
                 fillStyle = `rgba(${pulseRGB[0]}, ${pulseRGB[1]}, ${pulseRGB[2]}, ${(ripple * 0.12).toFixed(3)})`;
@@ -1140,6 +1288,8 @@ export function EinsteinTiling({
                   type: "num",
                   cx,
                   cy,
+                  gx,
+                  gy,
                   value: String(count),
                   color: numPalette[Math.min(6, count)] || numPalette[6],
                 });
@@ -1178,6 +1328,8 @@ export function EinsteinTiling({
                   type: wrongFlag ? "wrongFlag" : "flag",
                   cx,
                   cy,
+                  gx,
+                  gy,
                   color: wrongFlag ? mineColor : flagColor,
                 });
               }
@@ -1304,13 +1456,15 @@ export function EinsteinTiling({
         }
 
         if (sweeperGlyphs && sweeperGlyphs.length > 0) {
-          const glyphSize = 1.05;
+          const glyphSize = 1.05 * glyphScale;
           const textScale = 24;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.font = `600 ${Math.round(0.92 * textScale)}px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.font = `600 ${Math.round(0.92 * glyphScale * textScale)}px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
           for (let i = 0; i < sweeperGlyphs.length; i++) {
             const g = sweeperGlyphs[i];
+            const px = g.gx ?? g.cx;
+            const py = g.gy ?? g.cy;
             const hasGTransform = g.dx || g.dy || g.rot || (g.alpha != null && g.alpha < 0.999);
             if (hasGTransform) {
               ctx.save();
@@ -1322,25 +1476,26 @@ export function EinsteinTiling({
             }
             if (g.type === "num") {
               ctx.save();
-              ctx.translate(g.cx, g.cy + 0.03);
+              ctx.translate(px, py + 0.03 * glyphScale);
               ctx.scale(1 / textScale, 1 / textScale);
               ctx.fillStyle = g.color;
               ctx.fillText(g.value, 0, 0);
               ctx.restore();
             } else if (g.type === "flag") {
-              drawFlagGlyph(ctx, g.cx, g.cy, glyphSize, g.color);
+              drawFlagGlyph(ctx, px, py, glyphSize, g.color);
             } else if (g.type === "wrongFlag") {
-              drawFlagGlyph(ctx, g.cx, g.cy, glyphSize, g.color);
+              drawFlagGlyph(ctx, px, py, glyphSize, g.color);
               ctx.strokeStyle = g.color;
-              ctx.lineWidth = 0.14;
+              ctx.lineWidth = 0.14 * glyphScale;
+              const xOff = 0.36 * glyphScale;
               ctx.beginPath();
-              ctx.moveTo(g.cx - 0.36, g.cy - 0.36);
-              ctx.lineTo(g.cx + 0.36, g.cy + 0.36);
-              ctx.moveTo(g.cx + 0.36, g.cy - 0.36);
-              ctx.lineTo(g.cx - 0.36, g.cy + 0.36);
+              ctx.moveTo(px - xOff, py - xOff);
+              ctx.lineTo(px + xOff, py + xOff);
+              ctx.moveTo(px + xOff, py - xOff);
+              ctx.lineTo(px - xOff, py + xOff);
               ctx.stroke();
             } else if (g.type === "mine") {
-              drawMineGlyph(ctx, g.cx, g.cy, glyphSize, g.color);
+              drawMineGlyph(ctx, px, py, glyphSize, g.color);
             }
             if (hasGTransform) {
               ctx.restore();
@@ -1512,7 +1667,7 @@ export function EinsteinTiling({
         return;
       }
 
-      const res = revealSweeperTile(board, hit.tile.id);
+      const res = revealSweeperTile(board, hit.tile.id, s.morphVal);
       if (res.event === "noop") return;
       s.sweeperBoard = res.board;
       emitSweeperState(res.board);

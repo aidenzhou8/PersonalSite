@@ -1,7 +1,9 @@
 /**
  * Aperiodic Minesweeper ("Chiral Sweeper") engine for the Einstein monotile tiling.
- * Uses exact edge-adjacency (splitting the collinear double-a edge v2->v3 of the hat)
- * so adjacency is topologically invariant across the entire Tile(a, b) morph continuum.
+ * Uses exact edge-adjacency (splitting the collinear double-a edge v2->v3 of the hat).
+ * Tracks full continuum adjacency (0 < t < 1) as well as degenerate endpoint
+ * adjacencies at Chevron (a = 0, b-edges only) and Comet (b = 0, a-edges only)
+ * so numbers, neighbor highlights, chording, and floods always match the live shape.
  */
 
 const SQRT3 = Math.sqrt(3);
@@ -60,14 +62,19 @@ export function createSweeperBoard(tiles, { presetId = "standard", seed = 0 } = 
   const count = Math.min(preset.tileCount, ranked.length);
   const selected = ranked.slice(0, count).map((r) => r.tile);
 
-  // Build exact edge-sharing adjacency map (splitting double-a edge 2->3)
+  // Build exact edge-sharing adjacency maps (splitting double-a edge 2->3)
+  // Track full (a + b), b-only (Chevron, a = 0), and a-only (Comet, b = 0) edges
   const edgeToTiles = new Map();
+  const bEdgeToTiles = new Map();
+  const aEdgeToTiles = new Map();
   const edgeGeom = new Map();
 
   for (const t of selected) {
     const { vxA, vyA, vxB, vyB, id } = t;
     for (let i = 0; i < 13; i++) {
       const j = (i + 1) % 13;
+      const isAEdge = Math.hypot(vxA[j] - vxA[i], vyA[j] - vyA[i]) > 1e-4;
+      const isBEdge = Math.hypot(vxB[j] - vxB[i], vyB[j] - vyB[i]) > 1e-4;
       const segs =
         i === 2
           ? [
@@ -96,18 +103,41 @@ export function createSweeperBoard(tiles, { presetId = "standard", seed = 0 } = 
           edgeGeom.set(ek, { ax0, ay0, bx0, by0, ax1, ay1, bx1, by1 });
         }
         if (!set.includes(id)) set.push(id);
+
+        if (isBEdge) {
+          let bSet = bEdgeToTiles.get(ek);
+          if (!bSet) {
+            bSet = [];
+            bEdgeToTiles.set(ek, bSet);
+          }
+          if (!bSet.includes(id)) bSet.push(id);
+        }
+        if (isAEdge) {
+          let aSet = aEdgeToTiles.get(ek);
+          if (!aSet) {
+            aSet = [];
+            aEdgeToTiles.set(ek, aSet);
+          }
+          if (!aSet.includes(id)) aSet.push(id);
+        }
       }
     }
   }
 
   // Keep only the largest edge-connected component (guaranteed contiguous arena)
-  const rawAdj = new Map(selected.map((t) => [t.id, []]));
-  for (const ids of edgeToTiles.values()) {
-    if (ids.length === 2) {
-      rawAdj.get(ids[0]).push(ids[1]);
-      rawAdj.get(ids[1]).push(ids[0]);
+  const buildAdjFromEdges = (map) => {
+    const adj = new Map(selected.map((t) => [t.id, []]));
+    for (const ids of map.values()) {
+      if (ids.length === 2) {
+        adj.get(ids[0]).push(ids[1]);
+        adj.get(ids[1]).push(ids[0]);
+      }
     }
-  }
+    return adj;
+  };
+  const rawAdj = buildAdjFromEdges(edgeToTiles);
+  const rawChevronAdj = buildAdjFromEdges(bEdgeToTiles);
+  const rawCometAdj = buildAdjFromEdges(aEdgeToTiles);
 
   const rootId = selected[0]?.id;
   const connected = new Set();
@@ -127,11 +157,17 @@ export function createSweeperBoard(tiles, { presetId = "standard", seed = 0 } = 
 
   const arenaTiles = selected.filter((t) => connected.has(t.id));
   const tileIds = new Set(arenaTiles.map((t) => t.id));
-  const neighbors = new Map();
-  for (const t of arenaTiles) {
-    const uniqueNbs = Array.from(new Set((rawAdj.get(t.id) || []).filter((nid) => tileIds.has(nid))));
-    neighbors.set(t.id, uniqueNbs);
-  }
+  const filterAdj = (adjMap) => {
+    const out = new Map();
+    for (const t of arenaTiles) {
+      const uniqueNbs = Array.from(new Set((adjMap.get(t.id) || []).filter((nid) => tileIds.has(nid))));
+      out.set(t.id, uniqueNbs);
+    }
+    return out;
+  };
+  const neighbors = filterAdj(rawAdj);
+  const chevronNeighbors = filterAdj(rawChevronAdj);
+  const cometNeighbors = filterAdj(rawCometAdj);
 
   // Extract outer perimeter edges of the connected arena
   const borderEdges = [];
@@ -176,6 +212,8 @@ export function createSweeperBoard(tiles, { presetId = "standard", seed = 0 } = 
     tileIds,
     tileList: arenaTiles.map((t) => t.id),
     neighbors,
+    chevronNeighbors,
+    cometNeighbors,
     borderEdges,
     centerAx,
     centerAy,
@@ -186,12 +224,40 @@ export function createSweeperBoard(tiles, { presetId = "standard", seed = 0 } = 
     safeTotal: arenaTiles.length - mineTotal,
     mines: new Set(),
     counts: new Map(),
+    chevronCounts: new Map(),
+    cometCounts: new Map(),
     revealed: new Set(),
     flagged: new Set(),
     detonatedId: null,
     startedAt: null,
     finishedAt: null,
   };
+}
+
+export function getActiveSweeperNeighbors(board, morphVal = 1 / 3) {
+  if (!board) return new Map();
+  if (morphVal <= 0.015 && board.chevronNeighbors) return board.chevronNeighbors;
+  if (morphVal >= 0.985 && board.cometNeighbors) return board.cometNeighbors;
+  return board.neighbors;
+}
+
+export function getActiveSweeperCounts(board, morphVal = 1 / 3) {
+  if (!board) return new Map();
+  if (morphVal <= 0.015 && board.chevronCounts) return board.chevronCounts;
+  if (morphVal >= 0.985 && board.cometCounts) return board.cometCounts;
+  return board.counts;
+}
+
+function buildCounts(tileList, adjMap, mines) {
+  const counts = new Map();
+  for (const id of tileList) {
+    let c = 0;
+    for (const nb of adjMap.get(id) || []) {
+      if (mines.has(nb)) c++;
+    }
+    counts.set(id, c);
+  }
+  return counts;
 }
 
 function populateMines(board, safeStartId) {
@@ -210,23 +276,18 @@ function populateMines(board, safeStartId) {
   }
 
   const mines = new Set(pool.slice(0, board.mineTotal));
-  const counts = new Map();
-  for (const id of board.tileList) {
-    let c = 0;
-    for (const nb of board.neighbors.get(id) || []) {
-      if (mines.has(nb)) c++;
-    }
-    counts.set(id, c);
-  }
+  const counts = buildCounts(board.tileList, board.neighbors, mines);
+  const chevronCounts = buildCounts(board.tileList, board.chevronNeighbors || board.neighbors, mines);
+  const cometCounts = buildCounts(board.tileList, board.cometNeighbors || board.neighbors, mines);
 
-  return { mines, counts };
+  return { mines, counts, chevronCounts, cometCounts };
 }
 
 /**
  * Reveal a tile (or chord a satisfied revealed numbered tile).
- * Mutates a shallow-cloned board cleanly for predictable state updates.
+ * Uses active edge-adjacency for the current Tile(a, b) morph value.
  */
-export function revealSweeperTile(board, tileId) {
+export function revealSweeperTile(board, tileId, morphVal = 1 / 3) {
   if (!board || !board.tileIds.has(tileId)) {
     return { board, event: "noop", newlyRevealed: [] };
   }
@@ -234,11 +295,14 @@ export function revealSweeperTile(board, tileId) {
     return { board, event: "noop", newlyRevealed: [] };
   }
 
+  const activeNeighbors = getActiveSweeperNeighbors(board, morphVal);
+  const activeCounts = getActiveSweeperCounts(board, morphVal);
+
   // Chording: clicking an already-revealed numbered tile whose adjacent flags == count
   if (board.revealed.has(tileId)) {
-    const needed = board.counts.get(tileId) || 0;
+    const needed = activeCounts.get(tileId) || 0;
     if (needed <= 0) return { board, event: "noop", newlyRevealed: [] };
-    const nbs = board.neighbors.get(tileId) || [];
+    const nbs = activeNeighbors.get(tileId) || [];
     let flagCount = 0;
     for (const nb of nbs) {
       if (board.flagged.has(nb)) flagCount++;
@@ -252,7 +316,7 @@ export function revealSweeperTile(board, tileId) {
     const allNew = [];
     let finalEvent = "chord";
     for (const tid of targets) {
-      const res = revealSweeperTile(cur, tid);
+      const res = revealSweeperTile(cur, tid, morphVal);
       cur = res.board;
       allNew.push(...res.newlyRevealed);
       if (res.event === "loss" || res.event === "win") {
@@ -271,14 +335,18 @@ export function revealSweeperTile(board, tileId) {
     ...board,
     mines: board.mines,
     counts: board.counts,
+    chevronCounts: board.chevronCounts,
+    cometCounts: board.cometCounts,
     revealed: new Set(board.revealed),
     flagged: new Set(board.flagged),
   };
 
   if (next.status === "ready") {
-    const { mines, counts } = populateMines(next, tileId);
+    const { mines, counts, chevronCounts, cometCounts } = populateMines(next, tileId);
     next.mines = mines;
     next.counts = counts;
+    next.chevronCounts = chevronCounts;
+    next.cometCounts = cometCounts;
     next.status = "playing";
     next.startedAt = performance.now();
   }
@@ -290,6 +358,9 @@ export function revealSweeperTile(board, tileId) {
     return { board: next, event: "loss", newlyRevealed: [] };
   }
 
+  const nextActiveNeighbors = getActiveSweeperNeighbors(next, morphVal);
+  const nextActiveCounts = getActiveSweeperCounts(next, morphVal);
+
   // BFS flood-fill from tileId (expanding through zero-count tiles)
   const queue = [tileId];
   const newlyRevealed = [];
@@ -298,8 +369,8 @@ export function revealSweeperTile(board, tileId) {
 
   for (let h = 0; h < queue.length; h++) {
     const cur = queue[h];
-    if ((next.counts.get(cur) || 0) !== 0) continue;
-    for (const nb of next.neighbors.get(cur) || []) {
+    if ((nextActiveCounts.get(cur) || 0) !== 0) continue;
+    for (const nb of nextActiveNeighbors.get(cur) || []) {
       if (!next.revealed.has(nb) && !next.flagged.has(nb) && !next.mines.has(nb)) {
         next.revealed.add(nb);
         newlyRevealed.push(nb);
