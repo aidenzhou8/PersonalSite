@@ -78,10 +78,20 @@ function lump(x, y, z) {
 export function rockGeometry({ r, h, depth, seed, dome = 3, squash = 1, crag = 0 }) {
   const A = 64;
   const low = 14;
-  const high = 34;
+  const high = crag ? 52 : 34;
   const pos = [];
   const idx = [];
   const off = seed * 9.17;
+  // three families of sea stack: flat-topped mesas, leaning fins, stepped terraces
+  const kind = Math.floor(seed * 97) % 3;
+  const taper = [0.2, 0.62, 0.5][kind];
+  const steps = 3 + (Math.floor(seed * 53) % 3);
+  const lean = crag ? [0.05, 0.32, 0.12][kind] * r : 0;
+  const la = seed * 40;
+  if (crag) {
+    dome = [16, 5, 14][kind];
+    squash = [0.85, 0.55, 0.9][kind];
+  }
   for (let j = 0; j <= low + high; j++) {
     let y, R;
     if (j < low) {
@@ -95,9 +105,10 @@ export function rockGeometry({ r, h, depth, seed, dome = 3, squash = 1, crag = 0
       R = r * Math.pow(Math.max(0, 1 - Math.pow(e, dome)), 0.5);
       if (crag) {
         // broad at the foot, stepped back in ledges as it climbs
-        const ledge = e * (2.6 + (seed * 10) % 2);
-        const f = ledge - Math.floor(ledge);
-        R *= 1.12 - 0.42 * e - 0.1 * THREE.MathUtils.smoothstep(f, 0.5, 1) + 0.07 * Math.sin(e * 9 + seed * 20);
+        const l = e * steps;
+        const stepped = (Math.floor(l) + THREE.MathUtils.smoothstep(l - Math.floor(l), 0.78, 1)) / steps;
+        const climb = kind === 2 ? stepped : e * 0.6 + stepped * 0.4;
+        R *= 1.12 - taper * climb + 0.05 * Math.sin(y * 0.9 + seed * 20) + 0.04 * Math.sin(y * 2.3 + seed * 7);
       }
     }
     for (let i = 0; i < A; i++) {
@@ -105,7 +116,8 @@ export function rockGeometry({ r, h, depth, seed, dome = 3, squash = 1, crag = 0
       const cx = Math.cos(a);
       const cz = Math.sin(a);
       const k = 1 + (0.34 + crag * 0.12) * lump(cx * 1.3 + off, (y / r) * 0.9 + off, cz * 1.3 - off);
-      pos.push(cx * R * k, y + (R / r) * lump(cx + off, 2, cz) * Math.min(h, 6) * 0.22, cz * R * k * squash);
+      const lx = lean * Math.pow(Math.max(y, 0) / h, 1.6);
+      pos.push(cx * R * k + Math.cos(la) * lx, y + (R / r) * lump(cx + off, 2, cz) * Math.min(h, 6) * 0.22, cz * R * k * squash + Math.sin(la) * lx);
     }
   }
   for (let j = 0; j < low + high; j++)

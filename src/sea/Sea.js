@@ -34,13 +34,16 @@ export class Sea {
 
     this.renderer = new THREE.WebGLRenderer({ powerPreference: "high-performance" });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-    this.ratio = Math.min(devicePixelRatio || 1, 1.5);
+    this.ratio = this.best = Math.min(devicePixelRatio || 1, 1.5);
+    this.retries = 2;
     el.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.3, 1400);
     this.target = new THREE.WebGLRenderTarget(4, 4, { samples: 4, type: THREE.HalfFloatType });
+    this.target.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
     this.paper = P.paperMaterial();
+    this.paper.uniforms.tDepth.value = this.target.depthTexture;
     this.paper.uniforms.tScene.value = this.target.texture;
     this.paperScene = new THREE.Scene();
     this.paperScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.paper));
@@ -52,7 +55,7 @@ export class Sea {
 
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(900, 40, 24), P.skyMaterial());
     this.sky.frustumCulled = false;
-    this.sky.renderOrder = -1;
+    this.sky.renderOrder = 1; // last of the solid things, so hidden sky is never painted
     this.scene.add(this.sky);
 
     this.ripples = Array.from({ length: P.RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
@@ -466,10 +469,18 @@ export class Sea {
     const raw = (now - this.last) / 1000;
     this.last = now;
     // if the machine is struggling, paint on smaller paper
-    if (raw < 0.5) this.slow = damp(this.slow, raw > 0.027 ? 1 : 0, 0.6, raw);
+    if (raw < 0.5) this.slow = damp(this.slow, raw > 0.022 ? 1 : 0, 0.6, raw);
     if (this.slow > 0.75 && this.ratio > 0.7 && this.time > 4) {
       this.ratio = Math.max(0.7, this.ratio * 0.78);
       this.slow = 0;
+      this.dropped = this.time;
+      this.resize();
+    }
+    // a passing hiccup shouldn't leave the picture soft for good
+    if (this.ratio < this.best && this.retries && this.slow < 0.05 && this.time - this.dropped > 20) {
+      this.retries--;
+      this.dropped = this.time;
+      this.ratio = Math.min(this.best, this.ratio / 0.78);
       this.resize();
     }
     this.update(Math.min(raw, 0.05));
