@@ -31,6 +31,7 @@ export class Sea {
     this.z = 0;
     this.heading = 0;
     this.camYaw = 0;
+    this.look = { yaw: 0, up: 0 };
     this.speed = 0;
     this.afloat = 0;
     this.keys = new Set();
@@ -161,7 +162,6 @@ export class Sea {
         },
         arrive: (cat) => (cat.pose = "nap"),
         above: 7,
-        round: 0.75,
       };
     }
     // somebody's house, somebody's kite
@@ -496,7 +496,7 @@ export class Sea {
       if (e.button) return;
       el.setPointerCapture(e.pointerId);
       const [x, y] = at(e);
-      this.pointer = { x, y, t: performance.now(), sx: e.clientX, sy: e.clientY, sky: this.overOrb(x, y), moved: false, h0: this.hour, x0: x };
+      this.pointer = { x, y, t: performance.now(), sx: e.clientX, sy: e.clientY, sky: this.overOrb(x, y), moved: false, h0: this.hour, x0: x, ashore: this.cat.ashore };
     });
     add(el, "pointermove", (e) => {
       const [x, y] = at(e);
@@ -505,9 +505,18 @@ export class Sea {
         return;
       }
       const p = this.pointer;
+      const mx = x - p.x;
+      const my = y - p.y;
       p.x = x;
       p.y = y;
       if (Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 8) p.moved = true;
+      // with the cat ashore, a drag looks around
+      if (p.ashore && p.moved && !p.sky) {
+        el.style.cursor = "grabbing";
+        this.look.yaw -= mx * 1.5 * Math.min(1, this.camera.aspect);
+        this.look.up = THREE.MathUtils.clamp(this.look.up - my * 9, -2.4, 12);
+        if (!this.memory.looked) this.remember({ looked: true });
+      }
       // the sun crosses from right to left as the day goes on
       if (p.sky) {
         el.style.cursor = "grabbing";
@@ -539,7 +548,7 @@ export class Sea {
 
   overOrb(x, y) {
     for (const [d, up] of [[P.U.uSun.value, 1 - P.U.uNight.value], [P.U.uMoon.value, P.U.uNight.value]]) {
-      if (up < 0.4) continue;
+      if (up < 0.4 || d.y < -0.04) continue; // it can't be held once it has set
       tmp.copy(d).multiplyScalar(500).add(this.camera.position).project(this.camera);
       if (tmp.z < 1 && Math.hypot((tmp.x - x) * this.camera.aspect, tmp.y - y) < 0.24) return true;
     }
@@ -752,7 +761,9 @@ export class Sea {
       if (k.has("ArrowRight") || k.has("KeyD")) turn = -1;
       if (turn && !go) go = 0.35;
       const p = this.pointer;
-      if (p && !p.sky && performance.now() - p.t > 170) {
+      // a still hold sails on; once it has begun to, moving steers as usual
+      if (p?.ashore && !p.moved && performance.now() - p.t > 350) p.ashore = false;
+      if (p && !p.sky && !p.ashore && performance.now() - p.t > 170) {
         go = 1;
         turn = -THREE.MathUtils.clamp(p.x * 1.5, -1, 1);
       }
@@ -990,29 +1001,42 @@ export class Sea {
   }
 
   moveCamera(dt) {
-    // while the cat is ashore, come round behind the boat, rise with it and lean in
+    // while the cat is ashore the view stays ours: it only turns as far as it
+    // must to keep the cat in the picture, and a drag looks around
     const cat = this.cat;
     const g = cat.gaze * cat.gaze * (3 - 2 * cat.gaze);
     const w = cat.world;
+    const look = this.look;
+    const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
     let want = this.heading;
-    if (cat.state === "going" || cat.state === "there") {
-      want = Math.atan2(this.x - w.x, this.z - w.z) + (cat.thing.shore.round ?? 0);
-      want = this.camYaw + Math.atan2(Math.sin(want - this.camYaw), Math.cos(want - this.camYaw));
+    if (cat.ashore && Math.hypot(this.x - w.x, this.z - w.z) < 2.6) want = this.camYaw; // still in the boat
+    else if (cat.ashore) {
+      const off = near(this.camYaw - Math.atan2(this.x - w.x, this.z - w.z));
+      const room = Math.min(0.42, this.camera.aspect * 0.35);
+      want = this.camYaw - off + THREE.MathUtils.clamp(off, -room, room);
+      // never so far round that we would be standing inside the island
+      look.yaw = THREE.MathUtils.clamp(look.yaw, -1.4 - off, 1.4 - off);
+    } else {
+      look.yaw = damp(look.yaw, 0, 1.6, dt);
+      look.up = damp(look.up, 0, 1.6, dt);
     }
-    this.camYaw += (want - this.camYaw) * (1 - Math.exp(-(g > 0.01 ? 1.1 : 1.5) * dt));
-    this.high = damp(this.high ?? 0, g > 0.01 ? Math.max(0, w.y - 2) * 0.92 + (cat.thing?.shore.above ?? 0) * g : 0, 1.3, dt);
+    this.camYaw += (want - this.camYaw) * (1 - Math.exp(-(cat.ashore ? 0.9 : 1.5) * dt));
+    this.turned = damp(this.turned ?? 0, look.yaw, 9, dt);
+    this.high = damp(this.high ?? 0, g > 0.01 ? (Math.max(0, w.y - 2) * 0.6 + (cat.thing?.shore.above ?? 0) * 0.6) * g : 0, 1.3, dt);
+    this.raised = damp(this.raised ?? 0, look.up, 9, dt);
     const back = 12.2 + this.speed * 0.13;
-    const sx = Math.sin(this.camYaw);
-    const cx = Math.cos(this.camYaw);
+    const sx = Math.sin(this.camYaw + this.turned);
+    const cx = Math.cos(this.camYaw + this.turned);
     const sway = this.calm ? 0 : Math.sin(this.time * 0.35) * 0.22;
     const lift = this.floating * 0.4;
-    this.camera.position.set(this.x + sx * back + cx * sway, 4.1 + sway * 0.5 - lift + this.high, this.z + cx * back - sx * sway);
+    this.camera.position.set(this.x + sx * back + cx * sway, 4.1 + sway * 0.5 - lift + this.high + this.raised, this.z + cx * back - sx * sway);
     goal.set(this.x - sx * 14, 3.9 + this.floating * 1.9, this.z - cx * 14);
     this.eye ||= w.clone();
     this.eye.set(damp(this.eye.x, w.x, 5, dt), damp(this.eye.y, w.y, 5, dt), damp(this.eye.z, w.z, 5, dt));
-    goal.lerp(this.eye, g * 0.88);
+    // look further towards the cat the higher it has climbed, and while looking around
+    goal.lerp(this.eye, g * (0.5 + 0.35 * Math.min(1, Math.abs(this.turned) + Math.abs(this.raised) * 0.12 + Math.max(0, this.eye.y - 4) * 0.09)));
     this.camera.lookAt(goal);
-    const fov = this.fov * (1 - 0.34 * g);
+    const fov = this.fov * (1 - 0.08 * g);
     if (Math.abs(fov - this.camera.fov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();

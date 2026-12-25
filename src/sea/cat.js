@@ -57,6 +57,10 @@ export class Cat {
     this.act = null;
   }
 
+  get ashore() {
+    return this.state === "going" || this.state === "there";
+  }
+
   get busy() {
     return Boolean(this.act || this.queue.length);
   }

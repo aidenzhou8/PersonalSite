@@ -67,7 +67,8 @@ export default function App() {
         },
         near: () => say("Rest here a moment and the cat will go ashore."),
         ashore: () => {
-          setWhisper("");
+          if (s.memory.looked) setWhisper("");
+          else say("Drag to look around. Hold still to sail on.");
           s.remember({ ashore: true });
         },
         door: () => setWhisper(""),
