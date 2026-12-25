@@ -5,7 +5,7 @@ import "./sea.css";
 
 const HOUR_NAMES = ["midnight", "dawn", "noon", "dusk"];
 
-function Letter({ letter, onOpen, onClose }) {
+function Letter({ letter, onOpen, onClose, onAgain }) {
   const ref = useRef(null);
   useEffect(() => {
     if (!ref.current.open) ref.current.showModal();
@@ -25,6 +25,11 @@ function Letter({ letter, onOpen, onClose }) {
               </button>
             ))}
           </nav>
+          {onAgain ? (
+            <button type="button" onClick={onAgain}>
+              Seal the letters again
+            </button>
+          ) : null}
           <button type="button" onClick={() => ref.current.close()}>
             Back to sea
           </button>
@@ -57,7 +62,13 @@ export default function App() {
         letter: setOpen,
         sail: () => {
           setSailed(true);
-          setTimeout(() => say("The cat knows where the letters are."), 2500);
+          const n = s.memory.read.length;
+          if (n < LETTERS.length) setTimeout(() => say(n ? "Welcome back. The cat remembers you." : "The cat knows where the letters are."), 2500);
+        },
+        near: () => say("Rest here a moment and the cat will go ashore."),
+        ashore: () => {
+          setWhisper("");
+          s.remember({ ashore: true });
         },
         door: () => setWhisper(""),
         // written straight to the DOM: this runs every frame
@@ -70,6 +81,8 @@ export default function App() {
       });
       sea.current = s;
       if (import.meta.env.DEV) window.sea = s;
+      const kind = new URLSearchParams(location.search).get("weather");
+      if (kind) s.brew(kind, 1e6);
     } catch (err) {
       console.error(err);
       setFailed(true);
@@ -139,7 +152,19 @@ export default function App() {
           {sound ? "Sound on" : "Sound off"}
         </button>
       </div>
-      {letter ? <Letter letter={letter} onOpen={setOpen} onClose={() => setOpen(null)} /> : null}
+      {letter ? (
+        <Letter
+          letter={letter} onOpen={setOpen} onClose={() => setOpen(null)}
+          onAgain={
+            sea.current?.memory.finished
+              ? () => {
+                  sea.current.startOver();
+                  setOpen(null);
+                }
+              : null
+          }
+        />
+      ) : null}
     </main>
   );
 }

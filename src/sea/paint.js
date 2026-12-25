@@ -30,6 +30,10 @@ export const U = {
   uKey: { value: new THREE.Vector3() },
   uOppTop: { value: c("#000") },
   uOppHor: { value: c("#000") },
+  uRain: { value: 0 },
+  uFog: { value: 0 },
+  uAurora: { value: 0 },
+  uBow: { value: 0 },
 };
 
 function sample(t, key, out) {
@@ -41,6 +45,12 @@ function sample(t, key, out) {
   return typeof a === "number" ? a + (b - a) * f : out.copy(a).lerp(b, f);
 }
 
+const grey = new THREE.Color();
+function overcast(col, k) {
+  const l = (col.r * 0.3 + col.g * 0.55 + col.b * 0.15) * 0.86;
+  col.lerp(grey.setRGB(l * 0.93, l * 1.0, l * 1.08), k);
+}
+
 /** t: 0 midnight, .25 dawn, .5 noon, .75 dusk */
 export function setHour(t) {
   sample(t, "top", U.uTop.value);
@@ -49,6 +59,9 @@ export function setHour(t) {
   sample(t, "light", U.uLight.value);
   sample(t, "shade", U.uShade.value);
   U.uNight.value = sample(t, "night");
+  const wet = U.uRain.value;
+  for (const k of ["uTop", "uMid", "uHor"]) overcast(U[k].value, wet * 0.62);
+  overcast(U.uLight.value, wet * 0.5);
   sample(t + 0.5, "top", U.uOppTop.value);
   sample(t + 0.5, "hor", U.uOppHor.value);
   const a = (t - 0.25) * Math.PI * 2;
@@ -59,7 +72,7 @@ export function setHour(t) {
 }
 
 const COMMON = /* glsl */ `
-  uniform float uTime, uNight;
+  uniform float uTime, uNight, uRain, uFog, uAurora, uBow;
   uniform vec3 uTop, uMid, uHor, uLight, uShade, uSun, uMoon, uKey;
   float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float noise(vec2 p){
@@ -76,6 +89,12 @@ const COMMON = /* glsl */ `
     k = mix(k, uLight, pow(max(dot(d,uMoon),0.), 40.) * .28 * uNight);
     return k;
   }
+  // weather between the eye and a thing: fog swallows, rain only veils
+  vec3 murk(vec3 col, vec3 d, float dist){
+    float f = uFog * .98 * (1. - exp(-pow(dist / 46., 1.7)));
+    f = max(f, uRain * .6 * (1. - exp(-dist / 150.)));
+    return mix(col, skyBase(normalize(vec3(d.x, .015, d.z))), f);
+  }
 `;
 
 const FOG = /* glsl */ `
@@ -84,7 +103,7 @@ const FOG = /* glsl */ `
     float f = 1. - exp(-pow(dist / 150., 1.7));
     f += .28 * exp(-max(wp.y,0.) * .22) * smoothstep(25., 120., dist);
     f = max(min(f, 1.), smoothstep(215., 268., dist));
-    return mix(col, skyBase(normalize(vec3(d.x, .015, d.z))), f);
+    return murk(mix(col, skyBase(normalize(vec3(d.x, .015, d.z))), f), d, dist);
   }
 `;
 
@@ -109,6 +128,20 @@ const SKY = /* glsl */ `
         body = mix(body, mix(uHor, uLight, .5), lit * mix(.30, .15, uNight));
         return mix(k, body, in_);
       }
+      // three curtains hung around the sky, crisp at the hem and fading upwards
+      vec3 aurora(vec3 d){
+        vec2 a = normalize(d.xz); float rad = length(d.xz) / (d.y + .25);
+        vec3 sum = vec3(0.);
+        for(int i=0;i<3;i++){
+          float n = float(i);
+          float w = fbm(a * (1.7 + n * .5) + vec2(n * 5.3 + uTime * .018, n - uTime * .012));
+          float up = 2.75 - n * .55 - rad + (w - .5) * 2.6;
+          float hem = smoothstep(0., .07, up) * exp(-max(up, 0.) * 2.1);
+          float rays = .45 + .75 * noise(vec2(atan(a.x, -a.y) * 26. + w * 14., uTime * .22 + n * 9.));
+          sum += hem * rays * mix(vec3(.25, .95, .66), vec3(.62, .36, .92), smoothstep(.05, .75, up)) * (1. - n * .22);
+        }
+        return sum * smoothstep(.02, .14, d.y);
+      }
       vec3 skyAll(vec3 d){
         vec3 k = skyBase(d);
 
@@ -120,16 +153,18 @@ const SKY = /* glsl */ `
         float river = smoothstep(.42, .75, fbm(d.xy * 3. + 4.)) * smoothstep(.5, .0, abs(d.x * .8 + d.y * .6 - .25));
         vec2 off = vec2(hash(id + 7.), hash(id + 13.)) * .6 + .2;
         float star = smoothstep(.16 + .14 * hash(id + 2.), .0, length(fract(sp) - off)) * step(.80 - river * .3, r);
-        float up = smoothstep(.03, .25, d.y) * uNight;
+        float up = smoothstep(.03, .25, d.y) * uNight * (1. - uRain);
         k += vec3(.42, .5, .72) * river * .3 * up;
         k += vec3(1., .96, .86) * star * up * (.65 + .35 * sin(uTime * 1.7 + r * 90.));
         }
 
+        if(uAurora > .01 && d.y > 0.) k += aurora(d) * uAurora * .62;
+
         // sun and moon
         float sd = acos(clamp(dot(d, uSun), -1., 1.));
-        k = mix(k, mix(uLight, vec3(1., .96, .82), .4), smoothstep(.071, .067, sd));
+        k = mix(k, mix(uLight, vec3(1., .96, .82), .4), smoothstep(.071, .067, sd) * (1. - uRain));
         float md = acos(clamp(dot(d, uMoon), -1., 1.));
-        float moonUp = smoothstep(.15, .7, uNight);
+        float moonUp = smoothstep(.15, .7, uNight) * (1. - uRain * .9);
         vec3 moon = mix(vec3(.98, .96, .87), vec3(.80, .84, .86), smoothstep(.5, .62, fbm(d.xy * 26. + 3.)));
         k = mix(k, moon, smoothstep(.061, .057, md) * moonUp);
 
@@ -138,15 +173,25 @@ const SKY = /* glsl */ `
         vec2 q = d.xz / (max(d.y, 0.) + .16);
         float f = fbm(q * .75 + vec2(uTime * .008, 0.));
         float cl = smoothstep(.01, .1, d.y);
+        f += uRain * .13;
         vec3 cloud = mix(mix(uHor, uMid, .35), uLight, .45 * (1. - uNight));
         k = mix(k, cloud, smoothstep(.54, .59, f) * cl * mix(.62, .22, uNight));
         k = mix(k, mix(cloud, uLight, .7), smoothstep(.64, .68, f) * cl * mix(.75, .12, uNight));
+        }
+
+        // after rain, opposite the sun
+        if(uBow > .01){
+          float b = acos(clamp(dot(d, -uSun), -1., 1.));
+          float x = (b - .66) / .085;
+          vec3 hue = clamp(vec3(1.4 - abs(x - 1.) * 2.6, 1.3 - abs(x - .55) * 3., 1.3 - abs(x - .12) * 3.), 0., 1.);
+          k = mix(k, k * .72 + hue * .5, smoothstep(0., .15, x) * smoothstep(1., .85, x) * uBow * .75);
         }
 
         // mountains too far away to ever reach, each range with a lit side
         k = range(k, d, 2.6, .055, .17, .34, .5);
         k = range(k, d, 5.2, .018, .10, .56, .6);
         k = mix(k, uHor, exp(-max(d.y, 0.) * 55.) * .65);
+        k = mix(k, skyBase(normalize(vec3(d.x, .015, d.z))), uFog * .96 * smoothstep(.62, .06, d.y));
         return k;
       }
 `;
@@ -164,7 +209,7 @@ const DISTANCE = /* glsl */ `
     // at the rim of the world, dissolve into exactly what is behind
     float gone = smoothstep(236., 264., dist);
     if(gone > 0.) col = mix(col, d.y > 0. ? skyAll(d) : hor, gone);
-    return col;
+    return murk(col, d, dist);
   }
 `;
 
@@ -203,10 +248,13 @@ const FRAG = /* glsl */ `
       a *= mix(.82, 1.09, smoothstep(.35, .62, layer) * (1. - smoothstep(.6,.8,n.y)) + smoothstep(.6,.8,n.y)*.8);
     #endif
     a *= 1. + brush * .22;
-    vec3 dark = a * uShade * 1.18;
-    vec3 lit = a * uLight * 1.06;
-    vec3 k = mix(dark, mix(dark, lit, .56), smoothstep(.40, .49, x));
-    k = mix(k, lit, smoothstep(.66, .74, x));
+    // moonlight is softer: shadows borrow blue from the sea, edges melt
+    vec3 dark = a * mix(uShade * 1.18, uShade * .95 + uHor * .34, uNight);
+    dark *= 1. + uNight * .22 * (1. - abs(n.y));
+    vec3 lit = a * uLight * mix(1.06, .78, uNight);
+    float soft = uNight * .10 + uRain * .06;
+    vec3 k = mix(dark, mix(dark, lit, .56), smoothstep(.40 - soft, .49 + soft, x));
+    k = mix(k, lit, smoothstep(.66 - soft * .5, .74 + soft, x) * (1. - uRain * .45));
     #ifdef SWIM
       vec2 sp = vLocal.zy * 1.5 + vLocal.x * .6;
       float star = smoothstep(.36, .0, length(fract(sp) - .5 - (hash(floor(sp)) - .5) * .5)) * step(.62, hash(floor(sp) + 3.));
@@ -273,6 +321,17 @@ export const waterShader = {
         float w = exp(-x*x*3.5) * r.w * exp(-age*.62);
         ring += w; g += to / d * w * sin(x * 5.) * 1.7;
       }
+      if(uRain > .01 && dist < 90.){
+        for(int i=0;i<2;i++){
+          vec2 q = p * (.62 + float(i) * .33) + float(i) * 17.3;
+          vec2 id = floor(q);
+          float T = uTime * (.9 + float(i) * .25) + hash(id) * 9.;
+          float f = fract(T), beat = floor(T);
+          vec2 to = fract(q) - .3 - .4 * vec2(hash(id + beat * 1.7), hash(id + beat * 2.9 + 5.));
+          float w = smoothstep(.055, .0, abs(length(to) - f * .3)) * (1. - f) * step(hash(id + beat), uRain * .85);
+          ring += w * 1.5 * exp(-dist * .022); g += normalize(to + .0001) * w * .5;
+        }
+      }
       vec2 uv = vUv.xy / vUv.w + g * vec2(.016, .05) * (.25 + near);
       vec3 refl = texture2D(tDiffuse, clamp(uv, .002, .998)).rgb;
       float fr = mix(.42, .97, pow(1. - max(v.y, 0.), 3.2));
@@ -280,17 +339,43 @@ export const waterShader = {
       vec3 k = mix(deep, refl, fr);
       // dry-brush strokes on the swell
       float s = noise(p * vec2(.42, .5) + g + uTime * .06);
-      k = mix(k, uLight, smoothstep(.75, .79, s) * near * .20 * (1. - uNight * .6));
+      k = mix(k, uLight, smoothstep(.75, .79, s) * near * .20 * (1. - uNight * .6) * (1. - uRain));
       k = mix(k, deep, smoothstep(.24, .19, s) * near * .22);
       // the road of light
       vec3 src = uNight > .5 ? uMoon : uSun;
       float road = smoothstep(.965, .9995, dot(-normalize(v.xz), normalize(src.xz)));
       float gl = smoothstep(.62, .7, noise(p * vec2(.5, .9) + vec2(uTime * .5, -uTime * .3)));
-      k = mix(k, uLight, road * gl * .72 * smoothstep(-.08, .06, src.y));
+      k = mix(k, uLight, road * gl * .72 * smoothstep(-.08, .06, src.y) * (1. - max(uRain, uFog) * .85));
       k += ring * mix(uLight * .20, vec3(.22, .85, .78), uNight) * .85;
       gl_FragColor = vec4(air(k, vP), 1.);
     }`,
 };
+
+/** Falling rain: thin upright strips that recycle through a box around the boat. */
+export function rainMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: U,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      attribute vec3 seed; uniform float uTime, uRain; varying float vA;
+      void main(){
+        vec3 c = cameraPosition;
+        vec3 p = seed * vec3(64., 30., 64.);
+        p.y -= uTime * (24. + seed.x * 8.);
+        p.x += uTime * 2.2;
+        vec3 box_ = vec3(64., 30., 64.);
+        p = mod(p - c + box_ * .5, box_) - box_ * .5 + c;
+        float far = length(p.xz - c.xz);
+        vec3 side = normalize(vec3(-(p.z - c.z), 0., p.x - c.x));
+        p += side * position.x * (.022 + far * .0011) + vec3(-.09, 1., 0.) * position.y * 1.5;
+        vA = step(seed.z, uRain) * smoothstep(7., 13., far) * smoothstep(32., 18., far) * step(0., p.y);
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+      }`,
+    fragmentShader: `uniform vec3 uLight, uHor; varying float vA; void main(){ if(vA < .01) discard; gl_FragColor = vec4(mix(uHor, uLight, .6) * 1.08, vA * .42); }`,
+  });
+}
 
 /** The view through the door: always the other half of the day. */
 export function elsewhereMaterial() {

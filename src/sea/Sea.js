@@ -3,18 +3,26 @@ import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import * as P from "./paint";
 import * as T from "./things";
 import { Sound } from "./sound";
+import { Cat, feeler, makeCat, stroll } from "./cat";
+import { keep, recall } from "./memory";
 
 // The sea is a torus: sail far enough in any direction and you come home.
 const L = 560;
 const wrap = (d) => d - L * Math.round(d / L);
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const tmp = new THREE.Vector3();
+const goal = new THREE.Vector3();
 
 export class Sea {
   constructor(el, on = {}) {
     this.el = el;
     this.on = on;
     this.sound = new Sound();
+    this.wrap = wrap;
+    this.memory = recall();
+    this.wx = { rain: 0, fog: 0, aurora: 0, kind: "clear", until: 55 + Math.random() * 50, wet: 0 };
+    this.floating = 0;
+    this.marks = {};
     this.time = 0;
     this.hour = 0.685;
     this.hourGoal = null;
@@ -68,6 +76,10 @@ export class Sea {
     this.makeLand();
     this.makeBoat();
     this.makeCreatures();
+    this.rain = this.mesh(T.rainGeometry(), P.rainMaterial());
+    this.rain.frustumCulled = false;
+    this.rain.visible = false;
+    this.scene.add(this.rain);
     this.listen();
     this.resize();
     P.setHour(this.hour);
@@ -107,10 +119,21 @@ export class Sea {
       for (let k = 0; k < 170; k++) T.addReeds(p, tops[Math.floor(rand() * tops.length)], rand);
       const hang = T.addGreatTree(p, 3.8, rand);
       t.group.add(this.mesh(p.build(), this.stone));
-      this.swing = this.mesh(T.swingGeometry(5.4));
+      const rope = hang.y - 5.5;
+      this.swing = this.mesh(T.swingGeometry(rope));
       this.swing.position.copy(hang);
       t.group.add(this.swing);
       t.group.add(this.drift(150, () => [(rand() - 0.5) * 18, 19 + rand() * 3, (rand() - 0.5) * 18], P.driftMaterial({ color: "#f7b3a0", size: 0.42, height: 19 })));
+      this.marks.tree = t;
+      const feel = feeler(tops.ground);
+      t.shore = {
+        route: (boat) => [
+          ...stroll(feel, boat, 8.4, { x: hang.x, z: hang.z + 2 }),
+          { p: new THREE.Vector3(0, 0.07 - rope, 0), into: this.swing, leap: true },
+        ],
+        // it faces whoever is watching, as far as a swing allows
+        stay: (cat, dt) => cat.face(t.group.worldToLocal(this.boat.position.clone()).z > hang.z ? Math.PI : 0, dt),
+      };
     }
     // the arch
     {
@@ -118,8 +141,28 @@ export class Sea {
       t.group.rotation.y = 0.2;
       const p = new T.Pile();
       p.add(T.archGeometry(1.7), new THREE.Matrix4(), (col, v, n) => col.set(n.y > 0.55 && v.y > 8 ? "#7fa588" : "#dcc6b6"));
-      for (const [x, y] of [[-3, 25.4], [1.5, 26], [5, 25]]) T.addTree(p, new THREE.Vector3(x, y, 0), 1.3, rand, rand() > 0.6);
+      for (const [x, y] of [[-4, 25.2], [2.2, 26], [6, 24.8]]) T.addTree(p, new THREE.Vector3(x, y, 0), 1.3, rand, rand() > 0.6);
       t.group.add(this.mesh(p.build(), this.stone));
+      this.marks.arch = t;
+      const feel = feeler(T.archGeometry(1.7));
+      t.shore = {
+        // up the outside of the nearer leg, then a nap under the trees
+        route: (boat) => {
+          const path = [];
+          const side = Math.sign(boat.x) || 1;
+          for (let k = 0; k <= 26; k++) {
+            const a = 0.1 + (k / 26) * (Math.PI / 2 - 0.1);
+            const n = new THREE.Vector3(Math.cos(a) * side, Math.sin(a), 0);
+            const c = new THREE.Vector3(Math.cos(a) * 15 * side, Math.sin(a) * 22, 0);
+            const hit = feel.cast(c.clone().addScaledVector(n, 12), n.clone().negate());
+            if (hit) path.push({ p: hit.setZ(0), leap: !path.length });
+          }
+          return path;
+        },
+        arrive: (cat) => (cat.pose = "nap"),
+        above: 7,
+        round: 0.75,
+      };
     }
     // somebody's house, somebody's kite
     {
@@ -127,13 +170,34 @@ export class Sea {
       const p = new T.Pile();
       const tops = T.addRock(p, { r: 11, h: 3.4, depth: 10, seed: 0.77, dome: 5 });
       T.addHouse(p, 3.1);
-      for (let k = 0; k < 5; k++) {
-        const a = tops[Math.floor(rand() * tops.length)];
-        if (Math.hypot(a.x, a.z) > 4.5) T.addTree(p, a, 1 + rand() * 0.6, rand, k === 0);
-      }
+      T.plant(p, tops, 5, () => 1 + rand() * 0.6, rand, () => rand() > 0.75, (a) => Math.hypot(a.x, a.z) > 6 && a.z < 5);
       for (let k = 0; k < 90; k++) T.addReeds(p, tops[Math.floor(rand() * tops.length)], rand);
       t.group.add(this.mesh(p.build(), this.stone));
       t.group.add(this.drift(16, () => [1.3, 8.7, -0.6], P.driftMaterial({ color: "#fff4e6", rise: true, size: 0.9, height: 8 })));
+      this.marks.house = t;
+      const feel = feeler(tops.ground);
+      const mat = new THREE.Vector3(-0.75, feel.y(-0.75, 3.1), 3.1);
+      const other = new THREE.Vector3(0.75, feel.y(0.75, 3.1), 3.1);
+      // whoever lives here comes out to say hello, and stays out after that
+      this.friend = makeCat(this, "#8d8ba3");
+      this.friend.out = this.memory.friend ? 1 : 0;
+      this.friend.door = new THREE.Vector3(0, other.y, 1.5);
+      this.friend.spot = other;
+      t.group.add(this.friend);
+      t.shore = {
+        route: (boat) => [...stroll(feel, boat, 5.4, { x: -0.75, z: 5 }), { p: mat }],
+        arrive: () => {
+          this.sound.pluck(7, 0.12);
+          this.sound.pluck(9, 0.12, { delay: 0.18 });
+        },
+        stay: (cat, dt) => {
+          cat.face(Math.PI, dt);
+          if (cat.since > 1.1 && !this.memory.friend) {
+            this.remember({ friend: true });
+            this.sound.meow();
+          }
+        },
+      };
       this.kite = this.mesh(T.kiteGeometry());
       t.group.add(this.kite);
       const line = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(3.5, 3.8, 3), new THREE.Vector3()]);
@@ -145,7 +209,7 @@ export class Sea {
     {
       const t = this.place(96, -128, { lift: 10, solids: [[0, 0, 7.6]] });
       const p = new T.Pile();
-      T.addRock(p, { r: 7, h: 4, depth: 9, seed: 0.13, dome: 3 });
+      const tops = T.addRock(p, { r: 7, h: 4, depth: 9, seed: 0.13, dome: 3 });
       const y = T.addLighthouse(p, 3.4);
       t.group.add(this.mesh(p.build(), this.stone));
       const lamp = this.glowSprite(13);
@@ -167,12 +231,38 @@ export class Sea {
         beam.add(b);
       }
       t.group.add(beam);
-      this.light = { t, lamp, beam, m, on: 0, lit: false };
+      this.light = { t, lamp, beam, m, on: 0, lit: this.memory.lit, seek: false };
+      this.marks.light = t;
+      const feel = feeler(tops.ground);
+      t.shore = {
+        // in at the door, up the stairs nobody sees, out on the gallery
+        route: (boat) => {
+          const a = Math.atan2(boat.z, boat.x);
+          return [
+            ...stroll(feel, boat, 3.7, { x: 0, z: 3.4 }),
+            { p: new THREE.Vector3(0, feel.y(0, 2.2), 2.1), hide: true },
+            { p: new THREE.Vector3(Math.cos(a) * 1.5, y - 0.92, Math.sin(a) * 1.5), appear: true },
+          ];
+        },
+        // from up there it turns the lamp towards the nearest letter
+        arrive: () => (this.light.seek = true),
+        leave: () => (this.light.seek = false),
+        stay: (cat, dt) => cat.face(Math.atan2(-cat.at.x, -cat.at.z), dt),
+      };
     }
     // stairs to nowhere in particular
     {
       const t = this.place(62, 70, { solids: [[0, 0, 7.8]] });
-      t.group.add(this.mesh(T.stairsGeometry()));
+      const geo = T.stairsGeometry();
+      t.group.add(this.mesh(geo));
+      this.marks.stairs = t;
+      t.shore = {
+        route: () => [...geo.steps.map((q, k) => ({ p: q.clone(), leap: !k, land: () => k % 4 === 0 && this.sound.pluck(k / 4 + 2, 0.05) })), { p: geo.seat.clone() }],
+        // the birds come and keep it company
+        arrive: () => (this.roost = this.cat.world),
+        leave: () => (this.roost = null),
+        stay: (cat, dt) => cat.face(0, dt),
+      };
     }
     // singing stones
     {
@@ -181,12 +271,34 @@ export class Sea {
       for (let k = 0; k < 9; k++) {
         const a = (k / 9) * Math.PI * 1.75 + 0.5;
         const mat = P.gouache({ stone: true });
-        const m = this.mesh(T.stoneGeometry(6.8 - k * 0.5, 0.1 + k * 0.09), mat);
+        const geo = T.stoneGeometry(6.8 - k * 0.5, 0.1 + k * 0.09);
+        geo.computeBoundingBox();
+        const m = this.mesh(geo, mat);
         m.position.set(Math.cos(a) * 13, 0, Math.sin(a) * 13);
         t.group.add(m);
         this.solids.push({ thing: t, dx: m.position.x, dz: m.position.z, r: 1.6 });
-        this.stones.push({ t, m, mat, k, near: false });
+        this.stones.push({ t, m, mat, k, near: false, top: m.position.clone().setY(geo.boundingBox.max.y - 0.05) });
       }
+      this.marks.stones = t;
+      const leapTo = (st) => ({ p: st.top.clone(), leap: true, land: () => this.ring(st) });
+      let on = 0;
+      t.shore = {
+        route: (boat) => {
+          on = this.stones.reduce((b, st) => (st.top.distanceTo(boat) < this.stones[b].top.distanceTo(boat) ? st.k : b), 0);
+          return [leapTo(this.stones[on])];
+        },
+        // it plays them, one leap at a time
+        stay: (cat) => {
+          if (cat.hop || cat.queue.length) return cat.walk(this.dt);
+          if (cat.since < (cat.rest ?? 0)) return;
+          cat.rest = cat.since + 0.75 + (Math.random() < 0.25 ? 1.3 : 0);
+          const by = Math.random() < 0.8 ? 1 : 2;
+          const up = on + by > 8 ? false : on - by < 0 ? true : Math.random() < 0.55;
+          on += up ? by : -by;
+          cat.queue.push(leapTo(this.stones[on]));
+        },
+        arrive: (cat) => (cat.rest = 0.6),
+      };
     }
     // the door
     {
@@ -196,6 +308,7 @@ export class Sea {
       v.translate(0, 5.6, 0);
       t.group.add(new THREE.Mesh(v, P.elsewhereMaterial()));
       this.door = { t, side: 0 };
+      this.marks.door = t;
     }
 
     // and everything in between
@@ -212,6 +325,7 @@ export class Sea {
       made++;
       const p = new T.Pile();
       const solids = [];
+      let flat = null;
       const n = tall ? 1 + Math.floor(rand() * 4) : 1;
       for (let k = 0; k < n; k++) {
         const a = rand() * 6.28;
@@ -223,24 +337,79 @@ export class Sea {
         solids.push([at[0], at[2], r * 1.12]);
         if (!tops.length) continue;
         const trees = tall ? 6 + Math.floor(rand() * 6) : 1 + Math.floor(rand() * 5);
-        for (let q = 0; q < trees; q++) T.addTree(p, tops[Math.floor(rand() * tops.length)], tall ? 1.1 + rand() : 0.9 + rand() * 1.3, rand, rand() > 0.82);
+        T.plant(p, tops, trees, () => (tall ? 1.1 + rand() : 0.9 + rand() * 1.3), rand, () => rand() > 0.82);
+        if (!tall) flat = { tops, r };
         if (!tall) for (let q = 0; q < 60; q++) T.addReeds(p, tops[Math.floor(rand() * tops.length)], rand);
       }
       const t = this.place(x, z, { lift: 9 + rand() * 34, solids });
       t.group.add(this.mesh(p.build(), this.stone));
+      if (flat) this.anywhere(t, flat, p.planted || [], made);
     }
 
     // letters
+    this.sealed = T.bottleGeometry();
+    this.opened = T.bottleGeometry(true);
     const spots = [["hello", 5, -30], ["work", -58, -58], ["papers", 58, -96], ["writing", 38, 46], ["chess", -52, 62]];
     this.bottles = spots.map(([id, x, z]) => {
       const t = this.place(x, z);
-      const m = this.mesh(T.bottleGeometry());
+      const read = this.memory.read.includes(id);
+      const m = this.mesh(read ? this.opened : this.sealed);
       m.scale.setScalar(1.25);
       const h = this.glowSprite(7, "#ffd9a0");
       h.position.y = 0.6;
       t.group.add(m, h);
-      return { id, t, m, h, read: false, armed: true };
+      return { id, t, m, h, read, home: [x, z], armed: true };
     });
+  }
+
+  /** Small islands with nothing on them but trees: the cat finds a clear patch. */
+  anywhere(t, { tops, r }, trees, n) {
+    const feel = feeler(tops.ground);
+    const clear = (v) => Math.min(9, ...trees.map((q) => Math.hypot(q.x - v.x, q.z - v.z) - q.s));
+    const spot = tops
+      .filter((v) => Math.hypot(v.x, v.z) < r * 0.55)
+      .sort((a, b) => clear(b) - clear(a))[0];
+    if (!spot) return;
+    const tail = n % 3 === 0;
+    t.shore = {
+      route: (boat) => [...stroll(feel, boat, r * 0.5, spot), { p: spot.clone().setY(feel.y(spot.x, spot.z)) }],
+      arrive: (cat) => (cat.pose = tail ? null : n % 3 === 1 ? "nap" : null),
+      stay: (cat, dt) => {
+        // some have a nap, some admire the view, some chase their own tail
+        if (tail && cat.since % 7 < 2.2) cat.yaw += dt * 11;
+        else if (cat.pose !== "nap") {
+          const b = t.group.worldToLocal(this.boat.position.clone());
+          cat.face(Math.atan2(cat.at.x - b.x, cat.at.z - b.z), dt);
+        }
+      },
+    };
+  }
+
+  remember(change) {
+    Object.assign(this.memory, change);
+    keep(this.memory);
+  }
+
+  /** Seal every letter again and send them back to where they started. */
+  startOver() {
+    for (const b of this.bottles) {
+      b.read = false;
+      b.armed = false;
+      b.m.geometry = this.sealed;
+      [b.t.x, b.t.z] = b.home;
+    }
+    this.festival = undefined;
+    this.remember({ read: [], finished: false });
+  }
+
+  nearestLetter() {
+    let best = null;
+    let bd = 1e9;
+    for (const q of this.bottles) {
+      const d = Math.hypot(wrap(q.t.x - this.x), wrap(q.t.z - this.z));
+      if (!q.read && d < bd) [bd, best] = [d, q];
+    }
+    return best;
   }
 
   drift(n, where, mat) {
@@ -263,20 +432,11 @@ export class Sea {
     this.boat = new THREE.Group();
     this.boat.rotation.order = "YXZ";
     this.boat.add(this.mesh(T.paperBoatGeometry()));
-    this.cat = new THREE.Group();
-    this.cat.position.set(0, 0.52, 1.02);
-    this.cat.scale.setScalar(1.15);
-    this.catHead = this.mesh(T.catHeadGeometry());
-    this.catHead.position.set(0, 0.8, -0.06);
-    this.catTail = this.mesh(T.catTailGeometry());
-    this.catTail.position.set(0, 0.08, 0.2);
-    this.cat.add(this.mesh(T.catBodyGeometry()), this.catHead, this.catTail);
-    this.boat.add(this.cat);
     this.boatGlow = this.glowSprite(9);
     this.boatGlow.position.y = 1;
     this.boat.add(this.boatGlow);
     this.scene.add(this.boat);
-    this.hop = 0;
+    this.cat = new Cat(this);
   }
 
   makeCreatures() {
@@ -385,8 +545,8 @@ export class Sea {
     ray.setFromCamera({ x, y }, this.camera);
     const hit = (o) => ray.intersectObject(o, true).length > 0;
     const close = (o, r) => ray.ray.distanceToPoint(o.getWorldPosition(tmp)) < r && tmp.distanceTo(this.camera.position) < 110;
-    if (hit(this.cat)) {
-      this.hop = 1;
+    if (this.cat.g.visible && hit(this.cat.g)) {
+      this.cat.pet = 1;
       this.sound.meow();
       return;
     }
@@ -423,12 +583,15 @@ export class Sea {
   kindle() {
     if (this.light.lit) return;
     this.light.lit = true;
+    this.remember({ lit: true });
     this.sound.chord([0, 4, 7, 9, 12]);
   }
 
   open(b) {
     b.read = true;
     b.armed = false;
+    b.m.geometry = this.opened;
+    if (!this.memory.read.includes(b.id)) this.remember({ read: [...this.memory.read, b.id] });
     this.sound.chord([5, 7, 9]);
     this.on.letter?.(b.id);
   }
@@ -436,8 +599,9 @@ export class Sea {
   pause(v) {
     this.paused = v;
     // the last letter closed: night comes, and lanterns with it
-    if (!v && this.festival === undefined && this.bottles.every((b) => b.read)) {
+    if (!v && !this.memory.finished && this.festival === undefined && this.bottles.every((b) => b.read)) {
       this.festival = 24;
+      this.remember({ finished: true });
       this.hourGoal = P.U.uNight.value > 0.9 ? null : 1;
       this.sound.chord([0, 4, 7, 9, 12, 14], 0.12, 0.25);
     }
@@ -460,7 +624,7 @@ export class Sea {
     this.paper.uniforms.uScale.value = Math.max(0.75, this.ratio * 0.85);
     this.drifts.forEach((m) => (m.uniforms.uPx.value = H));
     this.camera.aspect = w / h;
-    this.camera.fov = w < h ? 62 : 48;
+    this.fov = this.camera.fov = w < h ? 62 : 48;
     this.camera.updateProjectionMatrix();
   }
 
@@ -496,6 +660,8 @@ export class Sea {
 
   update(dt) {
     const time = (this.time += dt);
+    this.dt = dt;
+    this.weather(dt);
     P.U.uTime.value = time;
 
     if (this.hourGoal !== null) {
@@ -513,8 +679,55 @@ export class Sea {
     this.sail(dt);
     this.moveWorld(dt, night);
     this.moveCreatures(dt, night);
+    this.cat.update(dt, this.going);
     this.moveCamera(dt);
-    this.sound.tick(time, this.speed, night);
+    if (this.sound.on) this.sound.tick(time, this.speed, night, this.score(), this.wx.rain);
+  }
+
+  /** How loudly each landmark plays from here. Once visited, it never quite falls silent. */
+  score() {
+    const near = {};
+    for (const [id, t] of Object.entries(this.marks)) {
+      const dx = wrap(t.x - this.x);
+      const dz = wrap(t.z - this.z);
+      const d = Math.hypot(dx, dz);
+      if (d < 26 && !this.memory.heard.includes(id)) this.remember({ heard: [...this.memory.heard, id] });
+      const level = THREE.MathUtils.smoothstep(120 - d, 0, 92);
+      const pan = (dx * Math.cos(this.camYaw) - dz * Math.sin(this.camYaw)) / Math.max(d, 14);
+      near[id] = { level: Math.max(level, this.memory.heard.includes(id) ? 0.14 : 0), pan: pan * 0.7 };
+    }
+    return near;
+  }
+
+  /** "clear", "rain", "fog" or "aurora", for a while */
+  brew(kind, seconds = 70) {
+    this.wx.kind = kind;
+    this.wx.until = this.time + seconds;
+  }
+
+  weather(dt) {
+    const w = this.wx;
+    const night = P.U.uNight.value;
+    if (this.time > w.until) {
+      if (w.kind !== "clear") this.brew("clear", 70 + Math.random() * 90);
+      else {
+        const p = Math.random();
+        this.brew(night > 0.6 && p < 0.4 ? "aurora" : p < 0.72 ? "rain" : "fog", 50 + Math.random() * 40);
+      }
+    }
+    w.rain = damp(w.rain, w.kind === "rain" ? 1 : 0, 0.32, dt);
+    w.fog = damp(w.fog, w.kind === "fog" ? 1 : 0, 0.22, dt);
+    w.aurora = damp(w.aurora, w.kind === "aurora" ? 1 : 0, 0.3, dt);
+    w.wet = w.rain > 0.6 ? 1 : Math.max(0, w.wet - dt / 38);
+    P.U.uRain.value = w.rain;
+    P.U.uFog.value = w.fog;
+    P.U.uAurora.value = w.aurora * THREE.MathUtils.smoothstep(night, 0.4, 0.9);
+    P.U.uBow.value = Math.min(1, w.wet * 2) * (1 - w.rain) * (1 - night) * (w.wet > 0 ? 1 : 0);
+    this.rain.visible = w.rain > 0.02;
+    if (w.fog > 0.6 && this.light.lit && this.time > (this.nextHorn ?? 0)) {
+      this.nextHorn = this.time + 13;
+      this.sound.horn();
+    }
   }
 
   sail(dt) {
@@ -567,24 +780,16 @@ export class Sea {
     b.position.set(this.x, 0.02 + Math.sin(t * 1.5) * 0.07, this.z);
     b.rotation.set(Math.sin(t * 1.1) * 0.025 + this.speed * 0.006, this.heading, Math.sin(t * 1.3) * 0.045 + this.turn * 0.17);
 
-    // the cat always looks towards the nearest unopened letter
-    let best = null;
-    let bd = 1e9;
     for (const q of this.bottles) {
       const d = Math.hypot(wrap(q.t.x - this.x), wrap(q.t.z - this.z));
-      if (!q.read && d < bd) [bd, best] = [d, q];
       if (d > 14) q.armed = true;
-      if (d < 3.4 && q.armed && !this.paused) this.open(q);
+      if (d < 3.4 && q.armed && !q.read && !this.paused) this.open(q);
     }
-    let look = Math.sin(t * 0.4) * 0.6;
-    if (best) look = Math.atan2(-wrap(best.t.x - this.x), -wrap(best.t.z - this.z)) - this.heading;
-    look = Math.atan2(Math.sin(look), Math.cos(look));
-    this.catHead.rotation.y = damp(this.catHead.rotation.y, THREE.MathUtils.clamp(look, -2.1, 2.1), 3, dt);
-    this.catHead.rotation.z = Math.sin(t * 0.7) * 0.07;
-    this.catTail.rotation.z = Math.sin(t * 1.9) * 0.3;
-    this.catTail.rotation.y = Math.sin(t * 1.2) * 0.35;
-    this.hop = Math.max(0, this.hop - dt * 2);
-    this.cat.position.y = 0.52 + Math.sin(this.hop * Math.PI) * 0.7;
+    this.going = go !== 0;
+    if (!this.memory.ashore && this.moved && !this.hinted && this.cat.shoreNear()) {
+      this.hinted = true;
+      this.on.near?.();
+    }
     this.boatGlow.material.opacity = P.U.uNight.value * 0.42;
   }
 
@@ -640,7 +845,18 @@ export class Sea {
       }
     }
 
-    this.swing.rotation.x = Math.sin(t * 1.15) * 0.24;
+    const riding = this.cat.g.parent === this.swing;
+    this.push = damp(this.push ?? 0.16, riding ? 0.42 : 0.16, 0.5, dt);
+    this.swing.rotation.x = Math.sin(t * 1.15) * this.push;
+
+    const f = this.friend;
+    f.out = damp(f.out, this.memory.friend ? 1 : 0, 1.6, dt);
+    f.visible = f.out > 0.02;
+    f.position.lerpVectors(f.door, f.spot, f.out);
+    f.scale.setScalar(1.4 * Math.min(1, f.out * 2.5));
+    f.rotation.y = Math.PI;
+    f.head.rotation.y = Math.sin(t * 0.5 + 1) * 0.5;
+    f.tail.rotation.z = Math.sin(t * 1.5 + 1) * 0.3;
     const kx = 11 + Math.sin(t * 0.5) * 3;
     const ky = 14.5 + Math.sin(t * 0.83) * 2;
     const kz = 5 + Math.cos(t * 0.4) * 3;
@@ -652,8 +868,17 @@ export class Sea {
     const li = this.light;
     if (Math.hypot(wrap(li.t.x - this.x), wrap(li.t.z - this.z)) < 30) this.kindle();
     li.on = damp(li.on, li.lit ? 1 : 0, 0.7, dt);
-    li.beam.rotation.y = t * 0.42;
-    li.m.uniforms.a.value = li.on * (0.18 + night * 0.95);
+    const letter = li.seek && this.nearestLetter();
+    li.turn = (li.turn ?? 0) + dt * 0.42;
+    if (letter) {
+      const goal = Math.atan2(-wrap(letter.t.z - li.t.z), wrap(letter.t.x - li.t.x));
+      li.turn += Math.atan2(Math.sin(goal - li.turn), Math.cos(goal - li.turn)) * (1 - Math.exp(-2 * dt)) - dt * 0.42;
+    }
+    li.beam.rotation.y = li.turn;
+    li.one = damp(li.one ?? 0, letter ? 1 : 0, 2, dt);
+    li.beam.children[0].scale.setScalar(Math.max(0.001, 1 - li.one));
+    li.beam.rotation.z = -0.16 * li.one;
+    li.m.uniforms.a.value = li.on * (0.18 + night * 0.95) * (1 - 0.55 * this.cat.gaze * li.one);
     li.lamp.material.opacity = li.on * (0.45 + night * 0.4);
 
     // through the door
@@ -708,9 +933,14 @@ export class Sea {
     this.birds.forEach((b) => {
       const a = t * 0.17 + b.k * 0.09;
       const c = 26 + 9 * Math.sin(t * 0.11) + ((b.k * 37) % 11) - 5;
-      const gx = this.pod.x + Math.cos(a) * c + Math.sin(b.k * 2.4 + t * 0.6) * 4;
-      const gz = this.pod.z + Math.sin(a) * c + Math.cos(b.k * 1.7 + t * 0.5) * 4;
-      const gy = 15 + Math.sin(a * 2.3) * 6 + ((b.k * 23) % 9) * 0.8;
+      const o = this.roost;
+      if (o) {
+        const q = t * 0.7 + b.k * 0.62;
+        goal.set(o.x + Math.cos(q) * (5 + (b.k % 4) * 1.6), o.y + 2.5 + Math.sin(q * 1.7 + b.k) * 2.4, o.z + Math.sin(q) * (5 + (b.k % 4) * 1.6));
+      }
+      const gx = o ? goal.x : this.pod.x + Math.cos(a) * c + Math.sin(b.k * 2.4 + t * 0.6) * 4;
+      const gz = o ? goal.z : this.pod.z + Math.sin(a) * c + Math.cos(b.k * 1.7 + t * 0.5) * 4;
+      const gy = o ? goal.y : 15 + Math.sin(a * 2.3) * 6 + ((b.k * 23) % 9) * 0.8;
       const vx = gx - b.p.x;
       const vz = gz - b.p.z;
       b.p.set(damp(b.p.x, gx, 0.9, dt), damp(b.p.y, gy, 0.9, dt), damp(b.p.z, gz, 0.9, dt));
@@ -747,15 +977,33 @@ export class Sea {
   }
 
   moveCamera(dt) {
-    let d = this.heading - this.camYaw;
-    this.camYaw += d * (1 - Math.exp(-1.5 * dt));
+    // while the cat is ashore, come round behind the boat, rise with it and lean in
+    const cat = this.cat;
+    const g = cat.gaze * cat.gaze * (3 - 2 * cat.gaze);
+    const w = cat.world;
+    let want = this.heading;
+    if (cat.state === "going" || cat.state === "there") {
+      want = Math.atan2(this.x - w.x, this.z - w.z) + (cat.thing.shore.round ?? 0);
+      want = this.camYaw + Math.atan2(Math.sin(want - this.camYaw), Math.cos(want - this.camYaw));
+    }
+    this.camYaw += (want - this.camYaw) * (1 - Math.exp(-(g > 0.01 ? 1.1 : 1.5) * dt));
+    this.high = damp(this.high ?? 0, g > 0.01 ? Math.max(0, w.y - 2) * 0.92 + (cat.thing?.shore.above ?? 0) * g : 0, 1.3, dt);
     const back = 12.2 + this.speed * 0.13;
     const sx = Math.sin(this.camYaw);
     const cx = Math.cos(this.camYaw);
     const sway = this.calm ? 0 : Math.sin(this.time * 0.35) * 0.22;
     const lift = this.floating * 0.4;
-    this.camera.position.set(this.x + sx * back + cx * sway, 4.1 + sway * 0.5 - lift, this.z + cx * back - sx * sway);
-    this.camera.lookAt(this.x - sx * 14, 3.9 + this.floating * 1.9, this.z - cx * 14);
+    this.camera.position.set(this.x + sx * back + cx * sway, 4.1 + sway * 0.5 - lift + this.high, this.z + cx * back - sx * sway);
+    goal.set(this.x - sx * 14, 3.9 + this.floating * 1.9, this.z - cx * 14);
+    this.eye ||= w.clone();
+    this.eye.set(damp(this.eye.x, w.x, 5, dt), damp(this.eye.y, w.y, 5, dt), damp(this.eye.z, w.z, 5, dt));
+    goal.lerp(this.eye, g * 0.88);
+    this.camera.lookAt(goal);
+    const fov = this.fov * (1 - 0.34 * g);
+    if (Math.abs(fov - this.camera.fov) > 0.01) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.updateMatrixWorld();
   }
 

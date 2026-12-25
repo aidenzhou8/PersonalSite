@@ -148,6 +148,7 @@ export function addRock(pile, opts, at = [0, 0, 0]) {
     if (v.y > 1 && n.y + wob > 0.5) col.copy(moss);
     if (v.y > 1.3 && n.y > 0.72) tops.push(v.clone());
   });
+  tops.ground = geo;
   return tops;
 }
 
@@ -246,7 +247,8 @@ export function kiteGeometry() {
 export function addLighthouse(pile, y) {
   const t = new THREE.CylinderGeometry(1.15, 1.9, 13, 18);
   pile.add(t, M(0, y + 6, 0), (col, v) => col.set(v.y > y + 4 && v.y < y + 8.5 ? "#c8553d" : "#f4ead8"));
-  pile.add(cyl, M(0, y + 12.7, 0, 1.8, 0.35, 1.8), "#514b6b");
+  pile.add(box, M(0, y + 0.7, 1.82, 0.95, 1.9, 0.3), "#2f6a73");
+  pile.add(cyl, M(0, y + 12.7, 0, 1.95, 0.35, 1.95), "#514b6b");
   pile.add(cyl, M(0, y + 13.7, 0, 0.95, 1.7, 0.95), "#cfdccf");
   pile.add(cone, M(0, y + 15.3, 0, 1.5, 1.6, 1.5), "#514b6b");
   return y + 13.8;
@@ -255,19 +257,24 @@ export function addLighthouse(pile, y) {
 /** Steps that climb out of the sea and simply stop, with somewhere to sit. */
 export function stairsGeometry() {
   const p = new Pile();
+  const steps = [];
   let last;
   for (let k = 0; k < 46; k++) {
     const a = k * 0.21;
     const r = 6.2 - k * 0.035;
     last = V(Math.cos(a) * r, k * 0.62 - 2, Math.sin(a) * r);
     p.add(box, M(last.x, last.y, last.z, 3, 0.34, 1.25, 0, -a, 0), k % 5 ? "#efe3d0" : "#e8c9b2");
+    if (last.y > 0.2) steps.push(last.clone().setY(last.y + 0.17));
   }
   const y = last.y + 0.2;
   const w = "#c8553d";
   p.add(box, M(last.x, y + 0.75, last.z, 0.9, 0.12, 0.9), w);
-  p.add(box, M(last.x, y + 1.4, last.z - 0.4, 0.9, 1.2, 0.1), w);
+  p.add(box, M(last.x, y + 1.4, last.z + 0.4, 0.9, 1.2, 0.1), w);
   for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) p.add(box, M(last.x + a * 0.38, y + 0.35, last.z + b * 0.38, 0.1, 0.75, 0.1), w);
-  return p.build();
+  const geo = p.build();
+  geo.steps = steps;
+  geo.seat = V(last.x, y + 0.81, last.z);
+  return geo;
 }
 
 export function doorGeometry() {
@@ -323,15 +330,56 @@ export function paperBoatGeometry() {
   return p.build();
 }
 
-const FUR = "#df8a4a";
-export function catBodyGeometry() {
+/** Trees keep their distance: never two in one spot, never one on another's head. */
+export function plant(pile, tops, count, size, rand, warm = () => false, ok = () => true) {
+  const taken = (pile.planted ||= []);
+  for (let tries = 0, made = 0; tries < count * 12 && made < count && tops.length; tries++) {
+    const at = tops[Math.floor(rand() * tops.length)];
+    const s = size();
+    if (!ok(at) || taken.some((q) => Math.hypot(q.x - at.x, q.z - at.z) < (q.s + s) * 1.15)) continue;
+    taken.push({ x: at.x, z: at.z, s });
+    addTree(pile, at, s, rand, warm());
+    made++;
+  }
+}
+
+export function umbrellaGeometry() {
+  const p = new Pile();
+  p.add(cyl, M(0, 0.62, 0, 0.022, 1.3, 0.022), "#7b5a58");
+  const top = new THREE.ConeGeometry(0.92, 0.42, 8, 1, true);
+  p.add(top, M(0, 1.32, 0), "#d8452f");
+  p.add(small, M(0, 1.55, 0, 0.05), "#f6d3c0");
+  return p.build();
+}
+
+export function rainGeometry(n = 1500) {
+  const pos = [];
+  const seed = [];
+  const idx = [];
+  for (let k = 0; k < n; k++) {
+    const s = [Math.random(), Math.random(), Math.random()];
+    for (const [x, y] of [[-1, 0], [1, 0], [0, 1]]) {
+      pos.push(x, y, 0);
+      seed.push(...s);
+    }
+    idx.push(k * 3, k * 3 + 1, k * 3 + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("seed", new THREE.Float32BufferAttribute(seed, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+const GINGER = "#df8a4a";
+export function catBodyGeometry(FUR = GINGER) {
   const p = new Pile();
   p.add(ball, M(0, 0.33, 0.02, 0.27, 0.36, 0.3), FUR);
   p.add(ball, M(0, 0.24, -0.14, 0.2, 0.26, 0.17), "#fbeedd");
   for (const x of [-0.1, 0.1]) p.add(small, M(x, 0.05, -0.26, 0.075, 0.06, 0.1), "#fbeedd");
   return p.build();
 }
-export function catHeadGeometry() {
+export function catHeadGeometry(FUR = GINGER) {
   const p = new Pile();
   p.add(ball, M(0, 0, 0, 0.24, 0.21, 0.22), FUR);
   p.add(ball, M(0, -0.06, -0.15, 0.12, 0.09, 0.1), "#fbeedd");
@@ -340,17 +388,24 @@ export function catHeadGeometry() {
   p.add(small, M(0, -0.03, -0.245, 0.025), "#c8553d");
   return p.build();
 }
-export function catTailGeometry() {
+export function catTailGeometry(FUR = GINGER) {
   const p = new Pile();
   limb(p, [V(0, 0, 0), V(0.22, 0.02, 0.22), V(0.42, 0.24, 0.24), V(0.4, 0.5, 0.18)], 0.062, FUR);
   p.add(small, M(0.4, 0.52, 0.18, 0.075, 0.1, 0.075), "#fbeedd");
   return p.build();
 }
 
-export function bottleGeometry() {
+export function bottleGeometry(opened = false) {
   const p = new Pile();
   const prof = [[0, -0.8], [0.42, -0.78], [0.46, -0.6], [0.46, 0.35], [0.36, 0.62], [0.17, 0.82], [0.16, 1.2], [0.2, 1.22], [0.2, 1.32], [0, 1.32]];
   p.add(new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 16), M(), "#8fd0bb", { glow: 0.35 });
+  if (opened) {
+    // the letter is gone; someone has put a flower in it
+    limb(p, [V(0, 0.2, 0), V(0.03, 1.3, 0), V(0.16, 2.1, 0.05)], 0.035, "#5f9490");
+    for (let k = 0; k < 5; k++) p.add(small, M(0.17 + Math.cos(k * 1.257) * 0.16, 2.16, 0.05 + Math.sin(k * 1.257) * 0.16, 0.14, 0.07, 0.14), "#f7c1a6");
+    p.add(small, M(0.17, 2.2, 0.05, 0.09), "#f0b65c");
+    return p.build();
+  }
   p.add(cyl, M(0, 1.42, 0, 0.14, 0.32, 0.14), "#c79a6b");
   p.add(cyl, M(0, -0.12, 0, 0.475, 0.75, 0.475), "#fff3da", { glow: 0.9 });
   p.add(cyl, M(0, -0.12, 0, 0.49, 0.13, 0.49), "#d8452f");

@@ -4,6 +4,33 @@
 const SCALE = [0, 2, 4, 7, 9];
 const hz = (step, root = 196) => root * 2 ** (Math.floor(step / 5) + SCALE[((step % 5) + 5) % 5] / 12);
 
+// The score. Every landmark holds one instrument, all reading from the same slow
+// clock and the same four chords, so whatever route you sail, it fits together.
+const BEAT = 0.4;
+const CHORDS = [[0, 2, 3, 5], [-1, 0, 2, 4], [1, 3, 4, 6], [0, 1, 3, 5]];
+const TUNE = [7, null, 9, 8, null, 5, null, null, 7, null, 10, 9, null, 8, null, 6, 5, null, 7, 8, null, 10, null, null, 9, null, 8, 7, null, 5, null, null];
+
+const VOICES = {
+  harp: { parts: [[1, 1], [2, 0.35], [3, 0.12]], attack: 0.006, len: 2.4 },
+  choir: { parts: [[1, 0.6], [1.005, 0.6], [2, 0.18], [0.5, 0.35]], attack: 2, len: 7.5 },
+  box: { parts: [[1, 1], [3.9, 0.2], [6.7, 0.06]], attack: 0.003, len: 1.7 },
+  bell: { parts: [[1, 1], [2.76, 0.35], [5.4, 0.1], [0.5, 0.5]], attack: 0.01, len: 6 },
+  glass: { parts: [[1, 1], [2, 0.12]], attack: 0.03, len: 1.5 },
+  wood: { parts: [[1, 1], [3.93, 0.3]], attack: 0.003, len: 0.55 },
+  bow: { parts: [[1, 1], [2, 0.3], [3, 0.12]], attack: 2.6, len: 3.1 },
+};
+
+/** What each landmark plays on step n of a chord: [voice, scale step, volume] */
+const PARTS = {
+  tree: (n, c) => (n % 8 === 7 ? [] : [["harp", c[[0, 2, 1, 3, 2, 3, 1][n % 8]] + (n % 16 > 8 ? 5 : 0), 0.055]]),
+  arch: (n, c) => (n % 16 === 0 ? c.slice(0, 3).map((s) => ["choir", s, 0.035]) : []),
+  house: (n, c, all) => (TUNE[all % 32] === null ? [] : [["box", TUNE[all % 32] + 5, 0.045]]),
+  light: (n, c) => (n === 0 ? [["bell", c[0] - 5, 0.11]] : n === 8 ? [["bell", c[2] - 5, 0.06]] : []),
+  stairs: (n) => (n % 16 < 9 ? [["glass", 5 + (n % 16), 0.032]] : []),
+  stones: (n, c) => ([0, 3, 6, 8, 11, 14].includes(n % 16) ? [["wood", c[(n * 3) % 4], 0.085]] : []),
+  door: (n, c) => (n % 8 === 0 ? [["bow", c[n % 16 ? 3 : 1] + 5, 0.038]] : []),
+};
+
 export class Sound {
   constructor() {
     this.on = false;
@@ -15,7 +42,11 @@ export class Sound {
     const ctx = (this.ctx = new AudioContext());
     this.out = ctx.createGain();
     this.out.gain.value = 0;
-    this.out.connect(ctx.destination);
+    // a gentle ceiling, for when everything plays at once
+    const ceiling = ctx.createDynamicsCompressor();
+    ceiling.threshold.value = -16;
+    ceiling.ratio.value = 5;
+    this.out.connect(ceiling).connect(ctx.destination);
 
     const rate = ctx.sampleRate;
     const room = ctx.createBuffer(2, rate * 3.8, rate);
@@ -47,6 +78,84 @@ export class Sound {
     this.sea.gain.value = 0.16;
     src.connect(this.lp).connect(this.sea).connect(this.out);
     src.start();
+
+    // rain is brighter noise
+    const patter = ctx.createBuffer(1, rate * 3, rate);
+    const pd = patter.getChannelData(0);
+    for (let i = 0; i < pd.length; i++) pd[i] = (Math.random() * 2 - 1) * (Math.random() < 0.02 ? 1 : 0.22);
+    const rain = ctx.createBufferSource();
+    rain.buffer = patter;
+    rain.loop = true;
+    const band = ctx.createBiquadFilter();
+    band.type = "bandpass";
+    band.frequency.value = 3200;
+    band.Q.value = 0.4;
+    this.rain = ctx.createGain();
+    this.rain.gain.value = 0;
+    rain.connect(band).connect(this.rain).connect(this.out);
+    rain.start();
+
+    this.parts = {};
+    for (const id of Object.keys(PARTS)) {
+      const gain = ctx.createGain();
+      const pan = ctx.createStereoPanner();
+      gain.gain.value = 0;
+      gain.connect(pan);
+      pan.connect(this.out);
+      pan.connect(this.verb);
+      this.parts[id] = { gain, pan, level: 0 };
+    }
+    this.step = 0;
+    this.clock = ctx.currentTime + 0.3;
+  }
+
+  voice(name, step, vol, t, to) {
+    const { ctx } = this;
+    const { parts, attack, len } = VOICES[name];
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + attack);
+    if (name === "bow") g.gain.linearRampToValueAtTime(0, t + len);
+    else g.gain.exponentialRampToValueAtTime(0.0002, t + len);
+    g.connect(to);
+    for (const [m, a] of parts) {
+      const o = ctx.createOscillator();
+      const v = ctx.createGain();
+      o.frequency.value = hz(step) * m;
+      v.gain.value = a;
+      o.connect(v).connect(g);
+      o.start(t);
+      o.stop(t + len + 0.05);
+    }
+  }
+
+  /** near: { tree: { level: 0..1, pan: -1..1 }, ... } */
+  score(near) {
+    const now = this.ctx.currentTime;
+    for (const [id, { level, pan }] of Object.entries(near)) {
+      const p = this.parts[id];
+      p.level = level;
+      p.gain.gain.setTargetAtTime(level, now, 0.5);
+      p.pan.pan.setTargetAtTime(pan, now, 0.3);
+    }
+    if (this.clock < now - 0.3) this.clock = now + 0.05;
+    while (this.clock < now + 0.18) {
+      const chord = CHORDS[Math.floor(this.step / 16) % CHORDS.length];
+      for (const [id, part] of Object.entries(PARTS)) {
+        const p = this.parts[id];
+        if (p.level < 0.02) continue;
+        // a player's timing, not a machine's
+        for (const [voice, s, vol] of part(this.step % 16, chord, this.step))
+          this.voice(voice, s, vol * (0.85 + Math.random() * 0.3), this.clock + Math.random() * 0.018, p.gain);
+      }
+      this.step++;
+      this.clock += BEAT;
+    }
+  }
+
+  horn() {
+    this.slide(98, 100, 3.2, 0.09, "triangle");
+    this.slide(147, 148, 3, 0.03);
   }
 
   toggle(on) {
@@ -112,11 +221,13 @@ export class Sound {
   }
 
   /** Called every frame: the sea breathes, and now and then a few notes drift by. */
-  tick(time, speed, night) {
+  tick(time, speed, night, near, rain) {
     if (!this.on) return;
     const now = this.ctx.currentTime;
     this.sea.gain.setTargetAtTime(0.12 + 0.05 * Math.sin(time * 0.5) + speed * 0.012, now, 0.3);
     this.lp.frequency.setTargetAtTime(340 + speed * 55, now, 0.4);
+    this.rain.gain.setTargetAtTime(rain * 0.16, now, 0.8);
+    this.score(near);
     if (time > this.next) {
       const n = 1 + Math.floor(Math.random() * 3);
       for (let i = 0; i < n; i++) {
@@ -124,7 +235,7 @@ export class Sound {
         this.pluck(this.phrase, 0.05, { delay: i * 0.42, len: 4.5, bright: 0.5 });
       }
       if (Math.random() < 0.4) this.pluck(this.phrase % 5 - 5, 0.07, { len: 6, bright: 0.3 });
-      this.next = time + 3 + Math.random() * (night > 0.5 ? 6 : 4);
+      this.next = time + 5 + Math.random() * (night > 0.5 ? 9 : 6);
     }
   }
 
