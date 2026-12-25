@@ -1,22 +1,15 @@
 import * as THREE from "three";
 import * as T from "./things";
+import { Rig } from "./rig";
 
-const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const SEAT = V(0, 0.52, 1.02);
+const clamp = THREE.MathUtils.clamp;
+const SEAT = V(0, 0.5, 1.02);
+const GRAVITY = 19;
 const doubleSided = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-
-export function makeCat(sea, fur) {
-  const g = new THREE.Group();
-  g.rotation.order = "YXZ";
-  g.head = sea.mesh(T.catHeadGeometry(fur));
-  g.head.position.set(0, 0.8, -0.06);
-  g.tail = sea.mesh(T.catTailGeometry(fur));
-  g.tail.position.set(0, 0.08, 0.2);
-  g.add(sea.mesh(T.catBodyGeometry(fur)), g.head, g.tail);
-  return g;
-}
+const turnOf = (o) => new THREE.Euler().setFromQuaternion(o.getWorldQuaternion(new THREE.Quaternion()), "YXZ").y;
 
 /** Lets a route feel for the ground under it, in the island's own coordinates. */
 export function feeler(geo) {
@@ -33,11 +26,14 @@ export function feeler(geo) {
 /**
  * The cat. It rides in the boat until the boat rests against somewhere
  * interesting; then it goes and has a look. Sail off and it leaps back aboard.
+ *
+ * A route is a list of points. Plain points are walked, as one smooth line;
+ * points marked `leap` are jumped to.
  */
 export class Cat {
   constructor(sea) {
     this.sea = sea;
-    this.g = makeCat(sea);
+    this.g = new Rig(sea);
     this.g.scale.setScalar(1.15);
     this.umbrella = sea.mesh(T.umbrellaGeometry());
     this.umbrella.position.set(0.24, 0.1, 0.05);
@@ -49,21 +45,31 @@ export class Cat {
     this.state = "aboard";
     this.idle = 0;
     this.yaw = 0;
+    this.pitch = 0;
     this.pet = 0;
-    this.curl = 0;
     this.gaze = 0;
-    this.world = V(0, 0, 0);
+    this.speed = 0;
+    this.phase = 0;
+    this.turning = 0;
+    this.body = { sit: 1, curl: 0, crouch: 0, air: 0, move: 0, run: 0 };
+    this.world = V();
     this.queue = [];
-    this.hop = null;
+    this.act = null;
   }
 
-  /** Move to another parent without appearing to move. */
+  get busy() {
+    return Boolean(this.act || this.queue.length);
+  }
+
+  /** Move to another parent without appearing to move or turn. */
   into(parent) {
-    if (this.g.parent === parent) return;
-    this.g.getWorldPosition(this.world);
+    const from = this.g.parent;
+    if (from === parent) return;
     parent.updateWorldMatrix(true, false);
+    from.updateWorldMatrix(true, false);
+    this.at.copy(parent.worldToLocal(from.localToWorld(this.at.clone())));
+    this.yaw += turnOf(from) - turnOf(parent);
     parent.add(this.g);
-    this.at.copy(parent.worldToLocal(this.world.clone()));
     this.g.position.copy(this.at);
   }
 
@@ -81,10 +87,10 @@ export class Cat {
 
   leave(thing) {
     thing.group.updateWorldMatrix(true, false);
-    const boat = thing.group.worldToLocal(this.sea.boat.getWorldPosition(V(0, 0, 0)));
+    const boat = thing.group.worldToLocal(this.sea.boat.getWorldPosition(V()));
     const path = thing.shore.route(boat);
     if (!path?.length) return;
-    this.into(thing.group);
+    path[0].into = thing.group;
     this.thing = thing;
     this.queue = path;
     this.state = "going";
@@ -94,70 +100,175 @@ export class Cat {
   comeBack() {
     this.thing.shore.leave?.();
     this.g.visible = true;
-    this.wait = 0;
-    this.into(this.sea.boat);
-    this.queue = [{ p: SEAT.clone(), leap: true }];
-    this.hop = null;
+    this.queue = [{ p: SEAT.clone(), leap: true, into: this.sea.boat, quick: true }];
+    this.act = null;
+    this.speed = 0;
     this.state = "coming";
     this.pose = null;
     this.sea.sound.meow();
   }
 
-  /** One step along the route: a bound, a climb or a long flying leap. */
-  walk(dt) {
+  // ---------------------------------------------------------------- moving
+
+  next() {
+    const n = this.queue[0];
+    if (!n) {
+      if (this.state === "coming") {
+        this.state = "aboard";
+        this.idle = -4;
+      } else if (this.state === "going") {
+        this.state = "there";
+        this.since = 0;
+        this.thing.shore.arrive?.(this);
+      }
+      return;
+    }
+    if (n.leap) {
+      this.queue.shift();
+      this.act = { kind: "jump", ...n, stage: "ready", t: 0 };
+      return;
+    }
+    if (n.appear) {
+      this.queue.shift();
+      this.at.copy(n.p);
+      this.yaw = Math.atan2(-n.p.x, -n.p.z);
+      this.g.visible = true;
+      this.sea.sound.pluck(9, 0.06);
+      return;
+    }
+    const pts = [this.at.clone()];
+    const marks = [];
+    let hide = false;
+    let climb = false;
+    while (this.queue.length && !this.queue[0].leap && !this.queue[0].appear) {
+      const q = this.queue.shift();
+      if (q.p.distanceTo(pts[pts.length - 1]) > 0.15) pts.push(q.p);
+      if (q.land) marks.push([pts.length - 1, q.land]);
+      hide ||= q.hide;
+      climb ||= q.climb;
+    }
+    if (pts.length < 2) return;
+    const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
+    curve.arcLengthDivisions = pts.length * 10;
+    const len = curve.getLength();
+    // on a climb it keeps facing the rock, even where the rock leans out
+    const last = pts[pts.length - 1];
+    const heading = climb ? Math.atan2(pts[0].x - last.x, pts[0].z - last.z) : null;
+    this.act = { kind: "walk", heading, curve, len, d: 0, hide, marks: marks.map(([i, f]) => [(i / (pts.length - 1)) * len, f]), top: len > 26 ? 6.6 : len > 14 ? 5 : 3.5 };
+  }
+
+  step(dt) {
     if (this.wait > 0) {
       this.wait -= dt;
       return;
     }
-    if (!this.hop) {
-      const next = this.queue.shift();
-      if (!next) {
-        if (this.state === "coming") {
-          this.state = "aboard";
-          this.idle = -4;
-          this.sea.drop(this.sea.x, this.sea.z, 1.4);
-        } else if (this.state === "going") {
-          this.state = "there";
-          this.since = 0;
-          this.thing.shore.arrive?.(this);
-        }
-        return;
-      }
-      if (next.into) this.into(next.into);
-      if (next.appear) {
-        this.at.copy(next.p);
-        this.g.visible = true;
-        this.sea.sound.pluck(9, 0.06);
-        return;
-      }
-      const from = this.at.clone();
-      const d = from.distanceTo(next.p);
-      this.hop = { from, ...next, k: 0, len: next.leap ? THREE.MathUtils.clamp(0.55 + d * 0.035, 0.6, 1.7) : 0.1 + d * 0.062, high: 0.12 + d * (next.leap ? 0.3 : 0.16) };
+    if (!this.act) this.next();
+    if (this.act?.kind === "walk") this.walk(dt);
+    else if (this.act) this.jump(dt);
+  }
+
+  walk(dt) {
+    const w = this.act;
+    const u = clamp(w.d / w.len, 0, 1);
+    const ahead = w.curve.getPointAt(Math.min(1, u + 0.5 / w.len));
+    const behind = w.curve.getPointAt(Math.max(0, u - 0.35 / w.len));
+    const dir = ahead.sub(behind);
+    const climbing = w.heading !== null;
+    const flat = climbing ? -dir.x * Math.sin(w.heading) - dir.z * Math.cos(w.heading) : Math.hypot(dir.x, dir.z);
+    let off = 0;
+    if (climbing || flat > 0.03) {
+      off = near((climbing ? w.heading : Math.atan2(-dir.x, -dir.z)) - this.yaw);
+      this.yaw += clamp(off * 9, -7, 7) * dt;
     }
-    const h = this.hop;
-    h.k = Math.min(1, h.k + dt / h.len);
-    this.at.lerpVectors(h.from, h.p, h.k);
-    this.at.y += Math.sin(h.k * Math.PI) * h.high;
-    const dx = h.p.x - h.from.x;
-    const dz = h.p.z - h.from.z;
-    if (Math.hypot(dx, dz) > 0.1) this.face(Math.atan2(-dx, -dz), dt, 16);
-    this.pitch = Math.cos(h.k * Math.PI) * Math.min(0.55, h.high * 0.5);
-    if (h.k < 1) return;
-    this.hop = null;
-    h.land?.();
-    if (h.hide) {
+    this.pitch = damp(this.pitch, clamp(Math.atan2(dir.y, flat), -0.9, climbing ? 2 : 1.35), climbing ? 14 : 9, dt);
+    // slow for corners, and ease to a stop
+    const limit = Math.min(w.top, Math.sqrt(2 * 7 * Math.max(0, w.len - w.d)) + 0.35) * Math.max(0.12, Math.cos(Math.min(1.5, Math.abs(off))));
+    this.speed = this.speed < limit ? Math.min(limit, this.speed + 9 * dt) : damp(this.speed, limit, 14, dt);
+    w.d += this.speed * dt;
+    w.curve.getPointAt(clamp(w.d / w.len, 0, 1), this.at);
+    while (w.marks.length && w.marks[0][0] <= w.d) w.marks.shift()[1]();
+    if (w.d < w.len) return;
+    this.act = null;
+    this.speed = 0;
+    if (w.hide) {
       this.g.visible = false;
-      this.wait = 0.9;
+      this.wait = 1.1;
     }
   }
 
-  face(yaw, dt, k = 4) {
-    this.yaw += near(yaw - this.yaw) * (1 - Math.exp(-k * dt));
+  jump(dt) {
+    const j = this.act;
+    j.t += dt;
+    if (j.stage === "ready") {
+      // face it, gather, wiggle, go
+      const to = j.p.clone();
+      if (j.into && j.into !== this.g.parent) {
+        j.into.updateWorldMatrix(true, false);
+        this.g.parent.worldToLocal(j.into.localToWorld(to));
+      }
+      const off = near(Math.atan2(this.at.x - to.x, this.at.z - to.z) - this.yaw);
+      this.yaw += clamp(off * 10, -8, 8) * dt;
+      this.turning = Math.abs(off) > 0.2 ? 1 : 0;
+      this.pitch = damp(this.pitch, 0, 10, dt);
+      if (Math.abs(off) > 0.25 && !j.quick) j.t = Math.min(j.t, 0.12);
+      j.crouch = clamp((j.t - 0.08) / 0.2, 0, 1);
+      j.wiggle = j.t > 0.26 && !j.quick ? Math.sin(j.t * 34) * 0.05 : 0;
+      if (j.t < (j.quick ? 0.16 : 0.52)) return;
+      const boat = this.g.parent === this.sea.boat;
+      if (j.into) this.into(j.into);
+      if (boat) this.sea.nudge(-1.1);
+      j.from = this.at.clone();
+      const d = Math.hypot(j.p.x - j.from.x, j.p.z - j.from.z);
+      const rise = Math.max(0, j.p.y - j.from.y);
+      const fall = Math.max(0, j.from.y - j.p.y);
+      const over = 0.25 + d * 0.13;
+      j.v = Math.sqrt(2 * GRAVITY * (rise + over));
+      j.len = j.v / GRAVITY + Math.sqrt((2 * (fall + over)) / GRAVITY);
+      j.flat = d / j.len;
+      j.stage = "air";
+      j.t = 0;
+    }
+    if (j.stage === "air") {
+      const t = Math.min(j.t, j.len);
+      const k = (j.k = t / j.len);
+      this.at.lerpVectors(j.from, j.p, k);
+      this.at.y = j.from.y + j.v * t - 0.5 * GRAVITY * t * t;
+      const dx = j.p.x - j.from.x;
+      const dz = j.p.z - j.from.z;
+      if (Math.hypot(dx, dz) > 0.2) this.yaw += near(Math.atan2(-dx, -dz) - this.yaw) * (1 - Math.exp(-10 * dt));
+      // nose follows the arc, and comes level just before the paws touch
+      const nose = Math.atan2(j.v - GRAVITY * t, Math.max(j.flat, 3)) * 0.75 * (1 - THREE.MathUtils.smoothstep(k, 0.78, 1) * 0.75);
+      this.pitch = damp(this.pitch, clamp(nose, -0.75, 0.95), 16, dt);
+      if (k < 1) return;
+      this.at.copy(j.p);
+      j.stage = "land";
+      j.t = 0;
+      j.land?.();
+      if (this.g.parent === this.sea.boat) {
+        this.sea.nudge(-2.2);
+        this.sea.drop(this.sea.x, this.sea.z, 1.5);
+      }
+    }
+    this.pitch = damp(this.pitch, 0, 12, dt);
+    if (j.t > 0.2) this.act = null;
   }
+
+  /** Turn on the spot, getting up to do it if it's more than a glance. */
+  face(yaw, dt) {
+    const off = near(yaw - this.yaw);
+    if (Math.abs(off) > (this.turning ? 0.06 : 0.45)) {
+      this.turning = 1;
+      if (this.body.sit < 0.45) this.yaw += clamp(off * 5, -3.2, 3.2) * dt;
+    } else this.turning = 0;
+  }
+
+  // -------------------------------------------------------------- each frame
 
   update(dt, going) {
-    const { sea, g } = this;
+    const { sea, g, body } = this;
     const t = sea.time;
+    this.turning = this.state === "aboard" || this.state === "there" ? this.turning : 0;
+    this.chasing = false;
 
     if (this.state === "aboard") {
       const resting = !going && Math.abs(sea.speed) < 1.6 && !sea.paused;
@@ -168,66 +279,86 @@ export class Cat {
         if (shore) this.leave(shore);
       }
       this.at.copy(SEAT);
-      this.face(0, dt, 5);
+      if (this.state === "aboard") this.face(0, dt);
     } else {
       if (this.state !== "coming" && going && Math.abs(sea.speed) > 1.2) this.comeBack();
-      this.walk(dt);
       if (this.state === "there") {
         this.since += dt;
-        this.thing.shore.stay?.(this, dt);
-      }
+        if (this.busy) this.step(dt);
+        else this.thing.shore.stay?.(this, dt);
+      } else this.step(dt);
     }
-    if (!this.hop) this.pitch = damp(this.pitch || 0, 0, 10, dt);
+
+    // what the body is doing, eased so one thing flows into the next
+    const j = this.act?.kind === "jump" ? this.act : null;
+    const walking = this.act?.kind === "walk";
+    const napping = this.pose === "nap" && !this.busy;
+    const settled = !this.busy && !this.turning && !this.chasing && this.pose !== "stand" && this.state !== "coming" && this.state !== "going";
+    if (!j && !walking) this.pitch = damp(this.pitch, 0, 9, dt);
+    body.sit = damp(body.sit, settled && !napping ? 1 : 0, settled ? 5 : 10, dt);
+    body.curl = damp(body.curl, napping ? 1 : 0, napping ? 2.6 : 8, dt);
+    const crouch = j ? (j.stage === "ready" ? j.crouch : j.stage === "land" ? Math.sin(Math.min(1, j.t / 0.2) * Math.PI) * 0.85 : 0) : 0;
+    body.crouch = damp(body.crouch, crouch, j?.stage === "air" ? 30 : 18, dt);
+    body.air = damp(body.air, j?.stage === "air" ? 1 : 0, j?.stage === "air" ? 20 : 26, dt);
+    const pace = walking ? this.speed : this.chasing ? 3.4 : this.turning ? 1.3 : 0;
+    body.move = damp(body.move, clamp(pace / 1.2, 0, 1), 12, dt);
+    body.run = damp(body.run, pace > 4.4 ? 1 : 0, 6, dt);
+    // a stride covers the ground the paws say it does, so they never skate
+    this.phase += (pace * dt) / (THREE.MathUtils.lerp(0.8, 1.2, body.run) * g.scale.x);
+    g.pose({ ...body, k: j?.k ?? 1, phase: this.phase, time: t });
 
     this.pet = Math.max(0, this.pet - dt * 2);
-    this.curl = damp(this.curl, this.pose === "nap" ? 1 : 0, 3, dt);
-    const size = this.state === "aboard" ? 1.15 : 1.5;
-    const s = damp(g.scale.x, size, 4, dt);
-    g.scale.set(s, damp(g.scale.y, size * (1 - this.curl * 0.36), 5, dt), s);
+    g.scale.setScalar(damp(g.scale.x, this.state === "aboard" || this.state === "coming" ? 1.15 : 1.5, 4, dt));
     g.position.copy(this.at);
-    g.position.y += Math.sin(this.pet * Math.PI) * 0.7;
-    g.rotation.set(this.pitch, this.yaw, 0);
+    g.position.y += 4 * this.pet * (1 - this.pet) * 0.55;
+    g.rotation.set(this.pitch, this.yaw + (j?.stage === "ready" ? j.wiggle : 0), 0);
     g.getWorldPosition(this.world);
 
-    const wet = sea.wx.rain > 0.3 && !this.hop ? 1 : 0;
-    this.umbrella.scale.setScalar(Math.max(0.0001, damp(this.umbrella.scale.x, wet, 5, dt)));
+    const wet = sea.wx.rain > 0.3 && !this.busy && Math.max(body.sit, body.curl) > 0.7 ? 1 : 0;
+    this.umbrella.scale.setScalar(Math.max(0.0001, damp(this.umbrella.scale.x, wet, wet ? 5 : 12, dt)));
     this.umbrella.rotation.z = Math.sin(t * 1.4) * 0.07 - 0.08;
 
-    // it always looks towards the nearest unopened letter
+    // at rest it looks towards the nearest unopened letter; moving, where it's going
     const best = sea.nearestLetter();
     let look = Math.sin(t * 0.4) * 0.6;
-    if (best && this.pose !== "nap") {
-      const e = new THREE.Euler().setFromQuaternion(g.getWorldQuaternion(new THREE.Quaternion()), "YXZ").y;
-      look = near(Math.atan2(-sea.wrap(best.t.x - this.world.x), -sea.wrap(best.t.z - this.world.z)) - e);
-    }
-    g.head.rotation.y = damp(g.head.rotation.y, THREE.MathUtils.clamp(look, -2.1, 2.1), 3, dt);
-    g.head.rotation.z = Math.sin(t * 0.7) * 0.07;
-    g.head.position.set(0, 0.8 - this.curl * 0.36, -0.06 - this.curl * 0.24);
-    g.tail.rotation.z = Math.sin(t * (this.pose === "nap" ? 0.6 : 1.9)) * 0.3;
-    g.tail.rotation.y = Math.sin(t * 1.2) * 0.35;
+    if (this.busy || napping || this.turning || this.chasing) look = 0;
+    else if (best) look = near(Math.atan2(-sea.wrap(best.t.x - this.world.x), -sea.wrap(best.t.z - this.world.z)) - turnOf(g));
+    const head = g.head.rotation;
+    head.y = damp(head.y, clamp(look, -1.5, 1.5), 3.5, dt);
+    head.z = damp(head.z, napping ? 0.22 : Math.sin(t * 0.7) * 0.06, 3, dt);
+    head.x = damp(head.x, clamp(-this.pitch * 0.7, -0.6, 0.6) - (napping ? 0.18 : 0), 9, dt);
 
     this.gaze = damp(this.gaze, this.state === "going" || this.state === "there" ? 1 : 0, this.state === "coming" ? 2.4 : 1.1, dt);
   }
 }
 
-/** Shore, then a stroll around the middle of an island, then the spot itself. */
-export function stroll(feel, boat, ring, spot, reach = 22) {
+/** From the boat to a landing place, then an easy curve round to the spot. */
+export function stroll(feel, boat, spot, { trees = [], reach = 22 } = {}) {
   const a0 = Math.atan2(boat.z, boat.x);
-  const path = [];
-  const step = (r, a, leap) => path.push({ p: V(Math.cos(a) * r, feel.y(Math.cos(a) * r, Math.sin(a) * r), Math.sin(a) * r), leap });
-  let r = Math.min(Math.hypot(boat.x, boat.z), reach);
-  while (r > ring && feel.y(Math.cos(a0) * r, Math.sin(a0) * r) < 0.9) r -= 0.4;
-  step(r, a0, true);
-  while (r - 1.3 > ring) step((r -= 1.3), a0);
+  const r1 = Math.hypot(spot.x, spot.z);
+  const land = (r, a) => feel.y(Math.cos(a) * r, Math.sin(a) * r);
+  let r0 = Math.min(Math.hypot(boat.x, boat.z), reach);
+  while (r0 > 1 && land(r0, a0) < 1) r0 -= 0.3;
+  r0 = Math.max(1, r0 - 0.7);
+  const path = [{ p: V(Math.cos(a0) * r0, land(r0, a0), Math.sin(a0) * r0), leap: true }];
   const turn = near(Math.atan2(spot.z, spot.x) - a0);
-  const n = Math.ceil((Math.abs(turn) * ring) / 1.3);
-  for (let k = 1; k <= n; k++) step(ring, a0 + (turn * k) / n);
-  const last = path[path.length - 1].p;
-  const m = Math.floor(Math.hypot(spot.x - last.x, spot.z - last.z) / 1.4);
-  for (let k = 1; k < m; k++) {
-    const x = last.x + ((spot.x - last.x) * k) / m;
-    const z = last.z + ((spot.z - last.z) * k) / m;
-    path.push({ p: V(x, feel.y(x, z), z) });
+  const n = Math.max(2, Math.ceil((Math.abs(turn) * (r0 + r1) * 0.5 + Math.abs(r0 - r1)) / 1.1));
+  for (let k = 1; k <= n; k++) {
+    const u = k / n;
+    const a = a0 + turn * u;
+    let r = r1 + (r0 - r1) * (1 - u) ** 1.6;
+    while (r > r1 && land(r, a) < 1) r -= 0.3;
+    const p = V(Math.cos(a) * r, 0, Math.sin(a) * r);
+    if (k < n)
+      for (const q of trees) {
+        const dx = p.x - q.x;
+        const dz = p.z - q.z;
+        const d = Math.hypot(dx, dz) || 0.01;
+        if (d < 1) p.set(q.x + dx / d, 0, q.z + dz / d);
+      }
+    p.y = feel.y(p.x, p.z);
+    // stepping round a tree must not mean stepping off the edge
+    if (p.y > 0.8) path.push({ p });
   }
   return path;
 }

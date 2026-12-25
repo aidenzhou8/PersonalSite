@@ -372,12 +372,29 @@ export function rainGeometry(n = 1500) {
 }
 
 const GINGER = "#df8a4a";
-export function catBodyGeometry(FUR = GINGER) {
-  const p = new Pile();
-  p.add(ball, M(0, 0.33, 0.02, 0.27, 0.36, 0.3), FUR);
-  p.add(ball, M(0, 0.24, -0.14, 0.2, 0.26, 0.17), "#fbeedd");
-  for (const x of [-0.1, 0.1]) p.add(small, M(x, 0.05, -0.26, 0.075, 0.06, 0.1), "#fbeedd");
-  return p.build();
+/** The pieces of a jointed cat. Limbs are one unit tall, to be stretched between joints. */
+export function catParts(FUR = GINGER) {
+  const one = (f) => {
+    const p = new Pile();
+    f(p);
+    return p.build();
+  };
+  const CREAM = "#fbeedd";
+  const limbOf = (top, bottom) => new THREE.CylinderGeometry(top, bottom, 1, 9);
+  return {
+    torso: one((p) => {
+      p.add(ball, M(0, 0, 0, 0.172, 0.185, 0.21), FUR);
+      p.add(ball, M(0, 0.015, -0.24, 0.158, 0.158, 0.36), FUR);
+      p.add(ball, M(0, 0, -0.47, 0.155, 0.178, 0.17), FUR);
+      p.add(ball, M(0, -0.055, -0.475, 0.118, 0.15, 0.15), CREAM);
+    }),
+    neck: one((p) => p.add(limbOf(0.105, 0.135), M(), FUR)),
+    arm: one((p) => p.add(ball, M(0, 0.04, 0, 0.075, 0.6, 0.085), FUR)),
+    thigh: one((p) => p.add(ball, M(0, 0.1, 0, 0.09, 0.66, 0.135), FUR)),
+    shin: one((p) => p.add(limbOf(0.042, 0.052), M(0, -0.02, 0, 1, 1.06, 1), FUR)),
+    paw: one((p) => p.add(small, M(0, 0, 0, 0.062, 0.045, 0.082), CREAM)),
+    tail: Array.from({ length: 6 }, (_, k) => one((p) => p.add(ball, M(0, 0, 0.062, 0.057 - k * 0.002, 0.057 - k * 0.002, 0.15), k === 5 ? CREAM : FUR))),
+  };
 }
 export function catHeadGeometry(FUR = GINGER) {
   const p = new Pile();
@@ -388,13 +405,6 @@ export function catHeadGeometry(FUR = GINGER) {
   p.add(small, M(0, -0.03, -0.245, 0.025), "#c8553d");
   return p.build();
 }
-export function catTailGeometry(FUR = GINGER) {
-  const p = new Pile();
-  limb(p, [V(0, 0, 0), V(0.22, 0.02, 0.22), V(0.42, 0.24, 0.24), V(0.4, 0.5, 0.18)], 0.062, FUR);
-  p.add(small, M(0.4, 0.52, 0.18, 0.075, 0.1, 0.075), "#fbeedd");
-  return p.build();
-}
-
 export function bottleGeometry(opened = false) {
   const p = new Pile();
   const prof = [[0, -0.8], [0.42, -0.78], [0.46, -0.6], [0.46, 0.35], [0.36, 0.62], [0.17, 0.82], [0.16, 1.2], [0.2, 1.22], [0.2, 1.32], [0, 1.32]];

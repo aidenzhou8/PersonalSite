@@ -3,7 +3,8 @@ import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import * as P from "./paint";
 import * as T from "./things";
 import { Sound } from "./sound";
-import { Cat, feeler, makeCat, stroll } from "./cat";
+import { Cat, feeler, stroll } from "./cat";
+import { Rig } from "./rig";
 import { keep, recall } from "./memory";
 
 // The sea is a torus: sail far enough in any direction and you come home.
@@ -127,12 +128,11 @@ export class Sea {
       this.marks.tree = t;
       const feel = feeler(tops.ground);
       t.shore = {
+        // round to the far side of the swing, so that it jumps on facing us
         route: (boat) => [
-          ...stroll(feel, boat, 8.4, { x: hang.x, z: hang.z + 2 }),
+          ...stroll(feel, boat, { x: hang.x, z: hang.z - (boat.z > hang.z ? 2.3 : -2.3) }),
           { p: new THREE.Vector3(0, 0.07 - rope, 0), into: this.swing, leap: true },
         ],
-        // it faces whoever is watching, as far as a swing allows
-        stay: (cat, dt) => cat.face(t.group.worldToLocal(this.boat.position.clone()).z > hang.z ? Math.PI : 0, dt),
       };
     }
     // the arch
@@ -150,12 +150,12 @@ export class Sea {
         route: (boat) => {
           const path = [];
           const side = Math.sign(boat.x) || 1;
-          for (let k = 0; k <= 26; k++) {
-            const a = 0.1 + (k / 26) * (Math.PI / 2 - 0.1);
+          for (let k = 0; k <= 40; k++) {
+            const a = 0.1 + (k / 40) * (Math.PI / 2 - 0.1);
             const n = new THREE.Vector3(Math.cos(a) * side, Math.sin(a), 0);
             const c = new THREE.Vector3(Math.cos(a) * 15 * side, Math.sin(a) * 22, 0);
             const hit = feel.cast(c.clone().addScaledVector(n, 12), n.clone().negate());
-            if (hit) path.push({ p: hit.setZ(0), leap: !path.length });
+            if (hit) path.push({ p: hit.setZ(0).addScaledVector(n, 0.06), leap: !path.length, climb: true });
           }
           return path;
         },
@@ -179,13 +179,13 @@ export class Sea {
       const mat = new THREE.Vector3(-0.75, feel.y(-0.75, 3.1), 3.1);
       const other = new THREE.Vector3(0.75, feel.y(0.75, 3.1), 3.1);
       // whoever lives here comes out to say hello, and stays out after that
-      this.friend = makeCat(this, "#8d8ba3");
+      this.friend = new Rig(this, "#8d8ba3");
       this.friend.out = this.memory.friend ? 1 : 0;
       this.friend.door = new THREE.Vector3(0, other.y, 1.5);
       this.friend.spot = other;
       t.group.add(this.friend);
       t.shore = {
-        route: (boat) => [...stroll(feel, boat, 5.4, { x: -0.75, z: 5 }), { p: mat }],
+        route: (boat) => [...stroll(feel, boat, { x: -0.75, z: 5 }), { p: mat }],
         arrive: () => {
           this.sound.pluck(7, 0.12);
           this.sound.pluck(9, 0.12, { delay: 0.18 });
@@ -239,7 +239,7 @@ export class Sea {
         route: (boat) => {
           const a = Math.atan2(boat.z, boat.x);
           return [
-            ...stroll(feel, boat, 3.7, { x: 0, z: 3.4 }),
+            ...stroll(feel, boat, { x: 0, z: 3.4 }),
             { p: new THREE.Vector3(0, feel.y(0, 2.2), 2.1), hide: true },
             { p: new THREE.Vector3(Math.cos(a) * 1.5, y - 0.92, Math.sin(a) * 1.5), appear: true },
           ];
@@ -257,7 +257,7 @@ export class Sea {
       t.group.add(this.mesh(geo));
       this.marks.stairs = t;
       t.shore = {
-        route: () => [...geo.steps.map((q, k) => ({ p: q.clone(), leap: !k, land: () => k % 4 === 0 && this.sound.pluck(k / 4 + 2, 0.05) })), { p: geo.seat.clone() }],
+        route: () => [...geo.steps.slice(0, -1).map((q, k) => ({ p: q.clone(), leap: !k, land: () => k % 4 === 0 && this.sound.pluck(k / 4 + 2, 0.05) })), { p: geo.seat.clone(), leap: true }],
         // the birds come and keep it company
         arrive: () => (this.roost = this.cat.world),
         leave: () => (this.roost = null),
@@ -289,7 +289,6 @@ export class Sea {
         },
         // it plays them, one leap at a time
         stay: (cat) => {
-          if (cat.hop || cat.queue.length) return cat.walk(this.dt);
           if (cat.since < (cat.rest ?? 0)) return;
           cat.rest = cat.since + 0.75 + (Math.random() < 0.25 ? 1.3 : 0);
           const by = Math.random() < 0.8 ? 1 : 2;
@@ -297,7 +296,10 @@ export class Sea {
           on += up ? by : -by;
           cat.queue.push(leapTo(this.stones[on]));
         },
-        arrive: (cat) => (cat.rest = 0.6),
+        arrive: (cat) => {
+          cat.rest = 0.6;
+          cat.pose = "stand";
+        },
       };
     }
     // the door
@@ -372,17 +374,24 @@ export class Sea {
     if (!spot) return;
     const tail = n % 3 === 0;
     t.shore = {
-      route: (boat) => [...stroll(feel, boat, r * 0.5, spot), { p: spot.clone().setY(feel.y(spot.x, spot.z)) }],
+      route: (boat) => [...stroll(feel, boat, spot, { trees })],
       arrive: (cat) => (cat.pose = tail ? null : n % 3 === 1 ? "nap" : null),
       stay: (cat, dt) => {
         // some have a nap, some admire the view, some chase their own tail
-        if (tail && cat.since % 7 < 2.2) cat.yaw += dt * 11;
+        if (tail && cat.since % 7 < 2.2) {
+          cat.chasing = true;
+          cat.yaw += dt * 7;
+        }
         else if (cat.pose !== "nap") {
           const b = t.group.worldToLocal(this.boat.position.clone());
           cat.face(Math.atan2(cat.at.x - b.x, cat.at.z - b.z), dt);
         }
       },
     };
+  }
+
+  nudge(v) {
+    this.dipV = (this.dipV ?? 0) + v;
   }
 
   remember(change) {
@@ -777,8 +786,11 @@ export class Sea {
 
     const t = this.time;
     const b = this.boat;
-    b.position.set(this.x, 0.02 + Math.sin(t * 1.5) * 0.07, this.z);
-    b.rotation.set(Math.sin(t * 1.1) * 0.025 + this.speed * 0.006, this.heading, Math.sin(t * 1.3) * 0.045 + this.turn * 0.17);
+    // a cat landing in a paper boat is felt
+    this.dipV = (this.dipV ?? 0) + (-(this.dip ?? 0) * 60 - (this.dipV ?? 0) * 4.5) * dt;
+    this.dip = (this.dip ?? 0) + this.dipV * dt;
+    b.position.set(this.x, 0.02 + Math.sin(t * 1.5) * 0.07 + this.dip, this.z);
+    b.rotation.set(-this.dip * 0.5 + Math.sin(t * 1.1) * 0.025 + this.speed * 0.006, this.heading, Math.sin(t * 1.3) * 0.045 + this.turn * 0.17);
 
     for (const q of this.bottles) {
       const d = Math.hypot(wrap(q.t.x - this.x), wrap(q.t.z - this.z));
@@ -845,25 +857,24 @@ export class Sea {
       }
     }
 
+    // the swing hangs still while the cat lines up its jump, then builds slowly
     const riding = this.cat.g.parent === this.swing;
-    this.push = damp(this.push ?? 0.16, riding ? 0.42 : 0.16, 0.5, dt);
+    const waiting = this.cat.state === "going" && this.cat.thing === this.marks.tree && !riding;
+    this.push = damp(this.push ?? 0.16, waiting ? 0.004 : riding ? 0.4 : 0.16, waiting ? 1.6 : 0.3, dt);
     this.swing.rotation.x = Math.sin(t * 1.15) * this.push;
 
     const f = this.friend;
-    f.out = damp(f.out, this.memory.friend ? 1 : 0, 1.6, dt);
-    f.visible = f.out > 0.02;
+    const walk = this.memory.friend && f.out < 1;
+    if (walk) f.out = Math.min(1, f.out + dt * 0.62);
+    else if (!this.memory.friend) f.out = 0;
+    f.visible = f.out > 0;
     f.position.lerpVectors(f.door, f.spot, f.out);
-    f.scale.setScalar(1.4 * Math.min(1, f.out * 2.5));
+    f.scale.setScalar(1.4 * Math.min(1, 0.4 + f.out * 3));
     f.rotation.y = Math.PI;
+    f.sit = damp(f.sit ?? 1, walk ? 0 : 1, 4, dt);
+    f.phase += walk ? dt * 1.1 : 0;
+    f.pose({ sit: f.sit, move: walk ? 1 : 0, phase: f.phase, time: t + 1.7 });
     f.head.rotation.y = Math.sin(t * 0.5 + 1) * 0.5;
-    f.tail.rotation.z = Math.sin(t * 1.5 + 1) * 0.3;
-    const kx = 11 + Math.sin(t * 0.5) * 3;
-    const ky = 14.5 + Math.sin(t * 0.83) * 2;
-    const kz = 5 + Math.cos(t * 0.4) * 3;
-    this.kite.position.set(kx, ky, kz);
-    this.kite.rotation.set(0.3, 0.3 + Math.sin(t) * 0.25, Math.sin(t * 1.3) * 0.25 - 0.3);
-    this.kiteLine.geometry.attributes.position.setXYZ(1, kx, ky, kz);
-    this.kiteLine.geometry.attributes.position.needsUpdate = true;
 
     const li = this.light;
     if (Math.hypot(wrap(li.t.x - this.x), wrap(li.t.z - this.z)) < 30) this.kindle();
