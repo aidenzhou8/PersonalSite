@@ -1,0 +1,219 @@
+.sea,
+.letter,
+.plain {
+  --ink: #3b3350;
+  --paper: #fbf3e2;
+  --red: #b8432e;
+  font-family: "Averia Serif Libre", Georgia, serif;
+}
+
+.sea {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #c98a86;
+  color: #fff8ea;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sea .canvas,
+.sea canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  touch-action: none;
+}
+
+.title {
+  position: absolute;
+  top: 13vh;
+  left: 0;
+  right: 0;
+  text-align: center;
+  pointer-events: none;
+  text-shadow: 0 1px 22px rgb(60 30 70 / 0.35);
+  transition: opacity 2.4s ease;
+}
+.title h1 {
+  font-size: clamp(2.8rem, 7vw, 5.6rem);
+  font-weight: 300;
+  line-height: 1;
+}
+.title p {
+  margin-top: 1rem;
+  font-size: 1.15rem;
+}
+
+.whisper {
+  position: absolute;
+  bottom: 5.5rem;
+  left: 1rem;
+  right: 1rem;
+  text-align: center;
+  font-size: 1.15rem;
+  font-style: italic;
+  pointer-events: none;
+  text-shadow: 0 1px 14px rgb(40 25 60 / 0.6);
+  transition: opacity 1.4s ease;
+}
+.away {
+  opacity: 0;
+}
+
+.edge {
+  position: absolute;
+  bottom: max(1.4rem, env(safe-area-inset-bottom));
+  left: 1.6rem;
+  right: 1.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  pointer-events: none;
+  text-shadow: 0 1px 10px rgb(40 25 60 / 0.55);
+}
+.edge > * {
+  pointer-events: auto;
+}
+.edge button {
+  min-width: 5.2rem;
+  padding: 0.6rem 0;
+  text-align: left;
+}
+.edge button:last-child {
+  text-align: right;
+}
+.edge button:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.sea :focus-visible,
+.letter :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+.edge input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: min(15rem, 38vw);
+  height: 2rem;
+  background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+  cursor: grab;
+}
+.edge input:active {
+  cursor: grabbing;
+}
+.edge input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: #fff1cf;
+}
+.edge input::-moz-range-thumb {
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 0;
+  border-radius: 50%;
+  background: #fff1cf;
+}
+
+.letter {
+  width: min(33rem, calc(100vw - 2rem));
+  max-height: min(84vh, 46rem);
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 2px;
+  outline: none;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 24px 60px rgb(35 20 60 / 0.35);
+  animation: unfold 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.letter::backdrop {
+  background: rgb(50 35 75 / 0.22);
+}
+/* the creases it was folded along */
+.letter article {
+  padding: clamp(1.7rem, 6vw, 3rem);
+  background: linear-gradient(transparent 49.8%, rgb(90 60 60 / 0.1) 50%, transparent 51.5%);
+}
+.letter h2,
+.plain h2 {
+  margin-bottom: 1.3rem;
+  font-size: 2.1rem;
+  font-weight: 300;
+  line-height: 1.1;
+}
+.letter p,
+.plain p {
+  margin-bottom: 1rem;
+  font-size: 1.1rem;
+  line-height: 1.6;
+}
+.letter li,
+.plain li {
+  margin-bottom: 1.15rem;
+  font-size: 1.1rem;
+  line-height: 1.4;
+}
+.letter li span,
+.plain li span {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.98rem;
+  opacity: 0.75;
+}
+.letter a,
+.plain a {
+  color: var(--red);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.letter footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.8rem 1.4rem;
+  margin-top: 2.2rem;
+}
+.letter nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.1rem;
+}
+.letter footer button:hover {
+  color: var(--red);
+}
+
+.plain {
+  min-height: 100vh;
+  padding: 4rem max(1.5rem, calc(50vw - 18rem));
+  color: var(--ink);
+  background: var(--paper);
+}
+.plain h1 {
+  font-size: 3rem;
+  font-weight: 300;
+}
+.plain section {
+  margin-top: 3rem;
+}
+
+@keyframes unfold {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scaleY(0.55);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .letter {
+    animation: none;
+  }
+}

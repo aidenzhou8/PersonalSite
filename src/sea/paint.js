@@ -1,0 +1,351 @@
+import * as THREE from "three";
+
+// Colours are authored and blended directly in display space, the way you would
+// mix gouache by eye, so three's colour management is switched off.
+THREE.ColorManagement.enabled = false;
+
+const c = (hex) => new THREE.Color(hex);
+
+const HOURS = [
+  // midnight
+  { top: c("#0b1433"), mid: c("#1c3560"), hor: c("#4a7391"), light: c("#a9c6e0"), shade: c("#1d2d58"), night: 1 },
+  // dawn
+  { top: c("#7f9fc0"), mid: c("#d9b9c4"), hor: c("#fbd3b4"), light: c("#ffe6cf"), shade: c("#7f7ba6"), night: 0 },
+  // noon
+  { top: c("#4f9db3"), mid: c("#9ccfc9"), hor: c("#eef0d6"), light: c("#fffbe9"), shade: c("#6b96a9"), night: 0 },
+  // dusk
+  { top: c("#4d4a86"), mid: c("#c96f7f"), hor: c("#fbb16e"), light: c("#ffd2a0"), shade: c("#674b83"), night: 0 },
+];
+
+export const U = {
+  uTime: { value: 0 },
+  uTop: { value: c("#000") },
+  uMid: { value: c("#000") },
+  uHor: { value: c("#000") },
+  uLight: { value: c("#000") },
+  uShade: { value: c("#000") },
+  uNight: { value: 0 },
+  uSun: { value: new THREE.Vector3() },
+  uMoon: { value: new THREE.Vector3() },
+  uKey: { value: new THREE.Vector3() },
+  uOppTop: { value: c("#000") },
+  uOppHor: { value: c("#000") },
+};
+
+function sample(t, key, out) {
+  const s = (((t % 1) + 1) % 1) * 4;
+  const i = Math.floor(s) % 4;
+  const f = THREE.MathUtils.smoothstep(s - Math.floor(s), 0.12, 0.88);
+  const a = HOURS[i][key];
+  const b = HOURS[(i + 1) % 4][key];
+  return typeof a === "number" ? a + (b - a) * f : out.copy(a).lerp(b, f);
+}
+
+/** t: 0 midnight, .25 dawn, .5 noon, .75 dusk */
+export function setHour(t) {
+  sample(t, "top", U.uTop.value);
+  sample(t, "mid", U.uMid.value);
+  sample(t, "hor", U.uHor.value);
+  sample(t, "light", U.uLight.value);
+  sample(t, "shade", U.uShade.value);
+  U.uNight.value = sample(t, "night");
+  sample(t + 0.5, "top", U.uOppTop.value);
+  sample(t + 0.5, "hor", U.uOppHor.value);
+  const a = (t - 0.25) * Math.PI * 2;
+  U.uSun.value.set(Math.cos(a) * 0.4 + 0.3, Math.sin(a) * 0.4, -1).normalize();
+  U.uMoon.value.set(-Math.cos(a) * 0.4 + 0.3, -Math.sin(a) * 0.4, -1).normalize();
+  const src = U.uNight.value > 0.5 ? U.uMoon.value : U.uSun.value;
+  U.uKey.value.set(src.x * 2 + 0.25, Math.max(src.y, 0) + 0.5, 0.35).normalize();
+}
+
+const COMMON = /* glsl */ `
+  uniform float uTime, uNight;
+  uniform vec3 uTop, uMid, uHor, uLight, uShade, uSun, uMoon, uKey;
+  float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  float noise(vec2 p){
+    vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+    return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
+  }
+  float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<4;i++){ s+=a*noise(p); p=p*2.03+vec2(17.3,9.1); a*=.5; } return s/.9375; }
+  vec3 skyBase(vec3 d){
+    float h = max(d.y, 0.);
+    vec3 k = mix(uHor, uMid, smoothstep(0., .24, h));
+    k = mix(k, uTop, smoothstep(.12, .7, h));
+    float g = max(dot(d, uSun), 0.);
+    k = mix(k, uLight, pow(g, 14.) * .6 * (1.-uNight));
+    k = mix(k, uLight, pow(max(dot(d,uMoon),0.), 40.) * .28 * uNight);
+    return k;
+  }
+`;
+
+const FOG = /* glsl */ `
+  vec3 air(vec3 col, vec3 wp){
+    vec3 d = wp - cameraPosition; float dist = length(d); d /= dist;
+    float f = 1. - exp(-pow(dist / 150., 1.7));
+    f += .28 * exp(-max(wp.y,0.) * .22) * smoothstep(25., 120., dist);
+    f = max(min(f, 1.), smoothstep(215., 268., dist));
+    return mix(col, skyBase(normalize(vec3(d.x, .015, d.z))), f);
+  }
+`;
+
+const VERT = /* glsl */ `
+  attribute vec3 tint; attribute float glow; attribute float sway;
+  uniform float uTime, uSwim;
+  varying vec3 vP, vN, vC; varying float vG;
+  varying vec3 vLocal;
+  void main(){
+    vec3 p = position;
+    vLocal = position;
+    #ifdef SWIM
+      float w = uTime * 1.1 - p.z * .16;
+      p.y += sin(w) * .055 * max(p.z + 7., 0.) ;
+    #endif
+    vec4 wp = modelMatrix * vec4(p, 1.);
+    float s = sin(uTime * 1.3 + wp.x * .35 + wp.z * .27) + .5 * sin(uTime * 2.3 + wp.x * .9);
+    wp.x += s * sway * .16; wp.z += s * sway * .08;
+    vP = wp.xyz; vN = mat3(modelMatrix) * normal; vC = tint; vG = glow;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const FRAG = /* glsl */ `
+  ${COMMON} ${FOG}
+  uniform float uLit;
+  varying vec3 vP, vN, vC, vLocal; varying float vG;
+  void main(){
+    vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
+    float x = dot(n, uKey) * .5 + .5;
+    float brush = fbm(vLocal.xz * .55 + vLocal.y * vec2(.31, .47)) - .5;
+    x += brush * .42;
+    vec3 a = vC;
+    #ifdef STONE
+      float layer = noise(vec2(vLocal.y * .75 + noise(vLocal.xz * .12) * 3., 4.));
+      a *= mix(.82, 1.09, smoothstep(.35, .62, layer) * (1. - smoothstep(.6,.8,n.y)) + smoothstep(.6,.8,n.y)*.8);
+    #endif
+    a *= 1. + brush * .22;
+    vec3 dark = a * uShade * 1.18;
+    vec3 lit = a * uLight * 1.06;
+    vec3 k = mix(dark, mix(dark, lit, .56), smoothstep(.40, .49, x));
+    k = mix(k, lit, smoothstep(.66, .74, x));
+    #ifdef SWIM
+      vec2 sp = vLocal.zy * 1.5 + vLocal.x * .6;
+      float star = smoothstep(.36, .0, length(fract(sp) - .5 - (hash(floor(sp)) - .5) * .5)) * step(.62, hash(floor(sp) + 3.));
+      k += vec3(.75,.95,1.) * star * uNight * (.6 + .4 * sin(uTime * 2. + hash(floor(sp)) * 30.));
+    #endif
+    float g = clamp(vG * uNight + uLit, 0., 1.);
+    k = mix(k, vec3(1., .82, .5), g);
+    k = air(k, vP);
+    gl_FragColor = vec4(k, 1.);
+  }
+`;
+
+export function gouache({ stone = false, swim = false } = {}) {
+  const defines = {};
+  if (stone) defines.STONE = 1;
+  if (swim) defines.SWIM = 1;
+  return new THREE.ShaderMaterial({
+    defines,
+    uniforms: { ...U, uLit: { value: 0 }, uSwim: { value: 0 } },
+    vertexShader: VERT,
+    fragmentShader: FRAG,
+    side: THREE.DoubleSide,
+  });
+}
+
+export function skyMaterial() {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: U,
+    vertexShader: `varying vec3 vP; void main(){ vec4 w = modelMatrix*vec4(position,1.); vP = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON}
+      varying vec3 vP;
+      float ridge(vec3 d, float k, float base, float amp){
+        vec2 a = normalize(d.xz);
+        return base + amp * (fbm(a * k + k) - .35);
+      }
+      void main(){
+        vec3 d = normalize(vP - cameraPosition);
+        vec3 k = skyBase(d);
+
+        // stars, and a soft river of them
+        vec2 sp = d.xz / (abs(d.y) + .35) * 46.;
+        vec2 id = floor(sp);
+        float r = hash(id);
+        float river = smoothstep(.42, .75, fbm(d.xy * 3. + 4.)) * smoothstep(.5, .0, abs(d.x * .8 + d.y * .6 - .25));
+        vec2 off = vec2(hash(id + 7.), hash(id + 13.)) * .6 + .2;
+        float star = smoothstep(.16 + .14 * hash(id + 2.), .0, length(fract(sp) - off)) * step(.80 - river * .3, r);
+        float up = smoothstep(.03, .25, d.y) * uNight;
+        k += vec3(.42, .5, .72) * river * .3 * up;
+        k += vec3(1., .96, .86) * star * up * (.65 + .35 * sin(uTime * 1.7 + r * 90.));
+
+        // sun and moon
+        float sd = acos(clamp(dot(d, uSun), -1., 1.));
+        k = mix(k, mix(uLight, vec3(1., .96, .82), .4), smoothstep(.071, .067, sd));
+        float md = acos(clamp(dot(d, uMoon), -1., 1.));
+        float moonUp = smoothstep(.15, .7, uNight);
+        vec3 moon = mix(vec3(.98, .96, .87), vec3(.80, .84, .86), smoothstep(.5, .62, fbm(d.xy * 26. + 3.)));
+        k = mix(k, moon, smoothstep(.061, .057, md) * moonUp);
+
+        // clouds, laid down in two washes
+        vec2 q = d.xz / (max(d.y, 0.) + .16);
+        float f = fbm(q * .75 + vec2(uTime * .008, 0.));
+        float cl = smoothstep(.01, .1, d.y);
+        vec3 cloud = mix(mix(uHor, uMid, .35), uLight, .45 * (1. - uNight));
+        k = mix(k, cloud, smoothstep(.54, .59, f) * cl * mix(.62, .22, uNight));
+        k = mix(k, mix(cloud, uLight, .7), smoothstep(.64, .68, f) * cl * mix(.75, .12, uNight));
+
+        // mountains too far away to ever reach
+        float e = .0025;
+        float a = ridge(d, 2.6, .055, .17), b = ridge(d, 5.2, .018, .10);
+        k = mix(k, mix(uHor, mix(uMid, uShade, .5), .34), smoothstep(a + e, a - e, d.y));
+        k = mix(k, mix(uHor, mix(uMid, uShade, .6), .56), smoothstep(b + e, b - e, d.y));
+        k = mix(k, uHor, exp(-max(d.y, 0.) * 55.) * .65);
+        gl_FragColor = vec4(k, 1.);
+      }`,
+  });
+}
+
+export const RIPPLES = 30;
+export const waterShader = {
+  name: "Sea",
+  uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 vP;
+    void main(){ vUv = textureMatrix * vec4(position,1.); vec4 w = modelMatrix*vec4(position,1.); vP = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+  fragmentShader: /* glsl */ `
+    ${COMMON} ${FOG}
+    uniform sampler2D tDiffuse; uniform vec4 uRipples[${RIPPLES}];
+    varying vec4 vUv; varying vec3 vP;
+    void main(){
+      vec3 v = cameraPosition - vP; float dist = length(v); v /= dist;
+      float near = exp(-dist * .012);
+      vec2 p = vP.xz;
+      vec2 g = vec2(noise(p*.32 + uTime*.22), noise(p*.32 + 40. - uTime*.19)) - .5;
+      g += (vec2(noise(p*1.1 - uTime*.4), noise(p*1.1 + 80. + uTime*.35)) - .5) * .45;
+      float ring = 0.;
+      for(int i=0;i<${RIPPLES};i++){
+        vec4 r = uRipples[i]; float age = uTime - r.z;
+        if(r.w <= 0. || age > 6.) continue;
+        vec2 to = p - r.xy; float d = length(to) + .001; float x = d - age * 2.1 - .25;
+        float w = exp(-x*x*3.5) * r.w * exp(-age*.62);
+        ring += w; g += to / d * w * sin(x * 5.) * 1.7;
+      }
+      vec2 uv = vUv.xy / vUv.w + g * vec2(.016, .05) * (.25 + near);
+      vec3 refl = texture2D(tDiffuse, clamp(uv, .002, .998)).rgb;
+      float fr = mix(.42, .97, pow(1. - max(v.y, 0.), 3.2));
+      vec3 deep = mix(uShade, uTop, .45) * mix(.92, .7, uNight);
+      vec3 k = mix(deep, refl, fr);
+      // dry-brush strokes on the swell
+      float s = noise(p * vec2(.42, .5) + g + uTime * .06);
+      k = mix(k, uLight, smoothstep(.75, .79, s) * near * .20 * (1. - uNight * .6));
+      k = mix(k, deep, smoothstep(.24, .19, s) * near * .22);
+      // the road of light
+      vec3 src = uNight > .5 ? uMoon : uSun;
+      float road = smoothstep(.965, .9995, dot(-normalize(v.xz), normalize(src.xz)));
+      float gl = smoothstep(.62, .7, noise(p * vec2(.5, .9) + vec2(uTime * .5, -uTime * .3)));
+      k = mix(k, uLight, road * gl * .72 * smoothstep(-.08, .06, src.y));
+      k += ring * mix(uLight * .20, vec3(.22, .85, .78), uNight) * .85;
+      gl_FragColor = vec4(air(k, vP), 1.);
+    }`,
+};
+
+/** The view through the door: always the other half of the day. */
+export function elsewhereMaterial() {
+  return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: U,
+    vertexShader: `varying vec3 vP, vL; void main(){ vL=position; vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON} ${FOG} uniform vec3 uOppTop, uOppHor; varying vec3 vP, vL;
+      void main(){
+        float h = vL.y / 11.;
+        vec3 k = mix(uOppHor, uOppTop, smoothstep(.05, .9, h + (fbm(vL.xy*.6 + uTime*.1)-.5)*.25));
+        vec2 s = vL.xy * 2.2; float r = hash(floor(s));
+        k += (1.-uNight) * step(.75, r) * smoothstep(.2, 0., length(fract(s)-.5)) * smoothstep(.2,.5,h);
+        gl_FragColor = vec4(air(k, vP), 1.);
+      }`,
+  });
+}
+
+/** Petals (fall) or smoke (rise): everything happens in the vertex shader. */
+export function driftMaterial({ color, rise = false, size = 1, height = 16 }) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uColor: { value: c(color) }, uPx: { value: 800 } },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      attribute float seed; uniform float uTime, uPx; varying float vA, vR; varying vec3 vP;
+      void main(){
+        float k = fract(seed * 7.31 + uTime * ${(rise ? 0.09 : 0.045).toFixed(3)} * (.7 + seed * .6));
+        vec3 p = position;
+        ${
+          rise
+            ? `p += vec3(k*k*4.+sin(uTime+seed*20.)*.3*k, k*${height.toFixed(1)}, k*1.2);`
+            : `p.y -= k * ${height.toFixed(1)}; p.x += k*7. + sin(uTime*1.4+seed*40.)*.9; p.z += cos(uTime+seed*30.)*.8;`
+        }
+        vec4 w = modelMatrix * vec4(p,1.); vP = w.xyz;
+        vec4 m = viewMatrix * w; gl_Position = projectionMatrix * m;
+        gl_PointSize = uPx * ${size.toFixed(2)} * ${rise ? "(.5+k*2.2)" : "1."} / -m.z;
+        vA = smoothstep(0.,.08,k) * smoothstep(1.,${rise ? ".35" : ".9"},k); vR = uTime*2.*(seed-.5) + seed*6.28;
+      }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON} ${FOG} uniform vec3 uColor; varying float vA, vR; varying vec3 vP;
+      void main(){
+        vec2 q = gl_PointCoord - .5; float s=sin(vR), k=cos(vR); q = mat2(k,-s,s,k)*q;
+        ${rise ? "" : "q.y *= 1.9;"}
+        if(length(q) > .46) discard;
+        gl_FragColor = vec4(air(uColor * mix(uLight, uShade*1.4, uNight*.6), vP), vA * ${rise ? ".45" : "1."});
+      }`,
+  });
+}
+
+/** Final pass: a Kuwahara filter (pools colour into brush marks) plus paper tooth. */
+export function paperMaterial() {
+  return new THREE.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    uniforms: { tScene: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tScene; uniform vec2 uPixel; uniform float uScale; varying vec2 vUv;
+      float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+      float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+      vec3 best; float low;
+      void sector(vec2 uv, vec2 s){
+        vec3 m = vec3(0.), q = vec3(0.);
+        for(int i=0;i<4;i++) for(int j=0;j<4;j++){
+          vec3 t = texture2D(tScene, uv + vec2(float(i), float(j)) * s * uPixel * uScale).rgb;
+          m += t; q += t*t;
+        }
+        m /= 16.; q = abs(q/16. - m*m); float v = q.r + q.g + q.b;
+        if(v < low){ low = v; best = m; }
+      }
+      void main(){
+        vec2 px = vUv / uPixel / uScale;
+        // the hand is never perfectly steady
+        vec2 uv = vUv + (vec2(noise(px*.07), noise(px*.07+90.)) - .5) * uPixel * uScale * 3.2;
+        low = 1e5; best = vec3(0.);
+        sector(uv, vec2(1.,1.)); sector(uv, vec2(-1.,1.)); sector(uv, vec2(1.,-1.)); sector(uv, vec2(-1.,-1.));
+        vec3 k = mix(best, texture2D(tScene, uv).rgb, .12);
+        float tooth = noise(px*.85)*.5 + noise(px*vec2(.22,.9))*.3 + hash(floor(px))*.2;
+        k *= 1. + (tooth - .5) * .11;
+        vec2 e = vUv - .5; k *= 1. - dot(e,e) * .22;
+        gl_FragColor = vec4(k, 1.);
+      }`,
+  });
+}
+
+export function haloTexture() {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 128;
+  const g = cv.getContext("2d");
+  const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, "rgba(255,255,255,.75)");
+  r.addColorStop(0.25, "rgba(255,255,255,.28)");
+  r.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = r;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(cv);
+}
