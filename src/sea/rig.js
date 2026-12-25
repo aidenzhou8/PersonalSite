@@ -66,9 +66,11 @@ export class Rig extends THREE.Group {
 
   /**
    * sit, curl, crouch, air, move, run: how much of each, 0..1
+   * tuck: hold the tail upright, where there's no room behind
+   * huddle: all four feet close together, for standing in a very small boat
    * k: progress through a jump. phase: strides walked.
    */
-  pose({ sit = 0, curl = 0, crouch = 0, air = 0, k = 0, move = 0, run = 0, phase = 0, time = 0 }) {
+  pose({ sit = 0, curl = 0, crouch = 0, air = 0, k = 0, move = 0, run = 0, phase = 0, time = 0, tuck = 0, huddle = 0 }) {
     const { hips, chest } = this;
     const breath = Math.sin(time * (curl > 0.5 ? 1.3 : 2.1)) * 0.006;
     const beat = phase * Math.PI * 2;
@@ -82,7 +84,7 @@ export class Rig extends THREE.Group {
     tilt += crouch * (1 - sit) * -0.1;
     tilt += air * mix(0.12, -0.12, k);
     const len = 0.48 * (1 + air * 0.12 - crouch * 0.12 - curl * 0.12);
-    hips.set(0, hy + breath, mix(0.24, 0.17, sit));
+    hips.set(0, hy + breath, mix(mix(0.24, 0.17, huddle), 0.17, sit));
     chest.set(0, hips.y + Math.sin(tilt) * len, hips.z - Math.cos(tilt) * len);
     this.spine.position.copy(hips);
     this.spine.rotation.x = tilt;
@@ -117,13 +119,17 @@ export class Rig extends THREE.Group {
       foot.y += planted ? 0 : Math.sin(swing * Math.PI) * mix(0.1, 0.17, run) * move;
       // crouching: back feet stay, elbows come up
       foot.z += crouch * (front ? -0.05 : 0.03);
+      const close = huddle * (1 - sit);
+      foot.z *= 1 - close * 0.72;
+      foot.x *= 1 - close * 0.3;
       foot.lerp(a.set(side * (front ? 0.09 : 0.16), 0.03, front ? chest.z - 0.16 : hips.z - 0.16), curl);
       if (air > 0) {
         // pushing off with legs trailing, gathering, then reaching for the ground
         const reach = ease((k - 0.35) / 0.5);
         if (front) a.set(s, mix(-0.2, -0.44, reach), mix(-0.47, -0.27, reach));
         else a.set(s, mix(-0.26, -0.33, reach), mix(0.46, -0.08, reach));
-        foot.lerp(a.add(hip), air);
+        // a small boat is no place to land at full stretch
+        foot.lerp(a.add(hip), air * (1 - huddle * ease((k - 0.7) / 0.28)));
       }
       const l1 = front ? 0.27 : 0.26;
       const l2 = front ? 0.29 : 0.28;
@@ -136,7 +142,7 @@ export class Rig extends THREE.Group {
     }
 
     // tail: aloft when walking, streaming in a jump, round the side when settled
-    this.tail[0].position.set(0, hips.y + mix(0.07, -0.08, sit), hips.z + 0.16);
+    this.tail[0].position.set(0, hips.y + mix(0.07, mix(-0.08, 0.02, tuck), sit), hips.z + mix(0.16, 0.12, tuck));
     const lazy = time * mix(1.7, 0.7, curl);
     this.tail.forEach((s, i) => {
       const up = i === 0 ? -0.75 : -0.2 - i * 0.04;
@@ -146,6 +152,9 @@ export class Rig extends THREE.Group {
       x = mix(x, i === 0 ? -0.1 : -0.03 + Math.sin(time * 6 - i) * 0.05, Math.max(air, crouch * 0.7));
       x = mix(x, 0.02, curl);
       y = mix(y, 0.52 + Math.sin(lazy - i * 0.5) * 0.04, curl);
+      // straight up, with a lazy crook at the tip
+      x = mix(x, [-1.42, -0.12, -0.08, 0.06, 0.24, 0.38][i], tuck);
+      y = mix(y, i ? Math.sin(lazy - i * 0.6) * 0.09 : 0, tuck);
       s.rotation.set(x, y, 0);
     });
   }

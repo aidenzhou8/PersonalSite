@@ -245,6 +245,7 @@ export class Sea {
           ];
         },
         // from up there it turns the lamp towards the nearest letter
+        tight: true,
         arrive: () => (this.light.seek = true),
         leave: () => (this.light.seek = false),
         stay: (cat, dt) => cat.face(Math.atan2(-cat.at.x, -cat.at.z), dt),
@@ -257,8 +258,9 @@ export class Sea {
       t.group.add(this.mesh(geo));
       this.marks.stairs = t;
       t.shore = {
-        route: () => [...geo.steps.slice(0, -1).map((q, k) => ({ p: q.clone(), leap: !k, land: () => k % 4 === 0 && this.sound.pluck(k / 4 + 2, 0.05) })), { p: geo.seat.clone(), leap: true }],
+        route: () => [...geo.steps.slice(0, -1).map((q, k) => ({ p: q.clone(), leap: !k, land: () => k % 4 === 0 && this.sound.pluck(k / 4 + 2, 0.05) })), { p: geo.seat.clone().add(new THREE.Vector3(0, 0, -0.22)), leap: true }],
         // the birds come and keep it company
+        tight: true,
         arrive: () => (this.roost = this.cat.world),
         leave: () => (this.roost = null),
         stay: (cat, dt) => cat.face(0, dt),

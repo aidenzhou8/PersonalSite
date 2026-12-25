@@ -6,7 +6,7 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = THREE.MathUtils.clamp;
-const SEAT = V(0, 0.5, 1.02);
+const SEAT = V(0, 0.5, 0.92);
 const GRAVITY = 19;
 const doubleSided = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 const turnOf = (o) => new THREE.Euler().setFromQuaternion(o.getWorldQuaternion(new THREE.Quaternion()), "YXZ").y;
@@ -51,7 +51,7 @@ export class Cat {
     this.speed = 0;
     this.phase = 0;
     this.turning = 0;
-    this.body = { sit: 1, curl: 0, crouch: 0, air: 0, move: 0, run: 0 };
+    this.body = { sit: 1, curl: 0, crouch: 0, air: 0, move: 0, run: 0, tuck: 1, huddle: 1 };
     this.world = V();
     this.queue = [];
     this.act = null;
@@ -300,6 +300,10 @@ export class Cat {
     const crouch = j ? (j.stage === "ready" ? j.crouch : j.stage === "land" ? Math.sin(Math.min(1, j.t / 0.2) * Math.PI) * 0.85 : 0) : 0;
     body.crouch = damp(body.crouch, crouch, j?.stage === "air" ? 30 : 18, dt);
     body.air = damp(body.air, j?.stage === "air" ? 1 : 0, j?.stage === "air" ? 20 : 26, dt);
+    const aboard = g.parent === sea.boat && !(j?.stage === "air" && j.k < 0.45);
+    const tight = this.state === "there" && this.thing.shore.tight;
+    body.tuck = damp(body.tuck, aboard || tight ? 1 : 0, 11, dt);
+    body.huddle = damp(body.huddle, aboard ? 1 : 0, 14, dt);
     const pace = walking ? this.speed : this.chasing ? 3.4 : this.turning ? 1.3 : 0;
     body.move = damp(body.move, clamp(pace / 1.2, 0, 1), 12, dt);
     body.run = damp(body.run, pace > 4.4 ? 1 : 0, 6, dt);
