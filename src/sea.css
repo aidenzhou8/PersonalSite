@@ -94,6 +94,9 @@
   outline-offset: 4px;
   border-radius: 2px;
 }
+.sea .letter:focus-visible {
+  outline: none;
+}
 
 .edge input {
   appearance: none;

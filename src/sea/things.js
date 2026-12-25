@@ -211,7 +211,7 @@ export function swingGeometry(len) {
 export function addHouse(pile, y) {
   pile.add(box, M(0, y + 1.3, 0, 4.2, 3, 3.2), "#f4ead8");
   const roof = new THREE.CylinderGeometry(1, 1, 1, 3);
-  roof.rotateX(Math.PI / 2);
+  roof.rotateX(-Math.PI / 2);
   pile.add(roof, M(0, y + 3.55, 0, 3, 1.65, 4.1), "#c8553d");
   pile.add(box, M(1.3, y + 4.6, -0.6, 0.6, 2, 0.6), "#d8b9a5");
   pile.add(box, M(0, y + 0.85, 1.62, 0.9, 1.9, 0.1), "#2f6a73");

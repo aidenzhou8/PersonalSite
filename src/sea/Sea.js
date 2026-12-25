@@ -399,7 +399,7 @@ export class Sea {
   }
 
   lantern(at) {
-    if (this.lanterns.length > 45) this.scene.remove(this.lanterns.shift().g);
+    if (this.lanterns.length > 130) this.scene.remove(this.lanterns.shift().g);
     const g = new THREE.Group();
     g.position.set(at.x, 0.4, at.z);
     const h = this.glowSprite(6.5, "#ff9f45");
@@ -432,6 +432,12 @@ export class Sea {
 
   pause(v) {
     this.paused = v;
+    // the last letter closed: night comes, and lanterns with it
+    if (!v && this.festival === undefined && this.bottles.every((b) => b.read)) {
+      this.festival = 24;
+      this.hourGoal = P.U.uNight.value > 0.9 ? null : 1;
+      this.sound.chord([0, 4, 7, 9, 12, 14], 0.12, 0.25);
+    }
     this.pointer = null;
     this.keys.clear();
   }
@@ -586,6 +592,17 @@ export class Sea {
 
     for (const b of this.bottles) {
       const ph = b.t.phase;
+      if (b.read) {
+        // an opened bottle bobs out of the boat's way
+        const dx = wrap(b.t.x - this.x) || 0.01;
+        const dz = wrap(b.t.z - this.z);
+        const d = Math.hypot(dx, dz);
+        // leave sideways, so it never sits between us and the cat
+        const side = Math.sign(dx * Math.cos(this.heading) - dz * Math.sin(this.heading)) || 1;
+        const push = Math.max(0, 7 - d) * dt * 1.6;
+        b.t.x += Math.cos(this.heading) * side * push;
+        b.t.z -= Math.sin(this.heading) * side * push;
+      }
       b.m.position.y = 0.35 + Math.sin(t * 1.4 + ph) * 0.16;
       b.m.rotation.set(0.35 + Math.sin(t * 1.1 + ph) * 0.12, t * 0.12 + ph, 0.3 + Math.sin(t * 0.9 + ph) * 0.14);
       b.h.material.opacity = b.read ? 0 : 0.18 + night * 0.42 + Math.sin(t * 2) * 0.06;
@@ -600,9 +617,21 @@ export class Sea {
       s.mat.uniforms.uLit.value *= Math.exp(-dt * 1.3);
     }
 
+    if (this.festival > 0 && night > 0.6) {
+      this.festival -= dt;
+      if (Math.random() < dt * 5) {
+        const a = this.camYaw + (Math.random() - 0.5) * 1.7;
+        const d = 14 + Math.random() * 75;
+        const at = { x: this.x - Math.sin(a) * d, z: this.z - Math.cos(a) * d };
+        this.lantern(at);
+        this.drop(at.x, at.z, 0.9);
+        if (Math.random() < 0.4) this.sound.pluck(Math.floor(Math.random() * 12), 0.05);
+      }
+    }
+
     this.swing.rotation.x = Math.sin(t * 1.15) * 0.24;
     const kx = 11 + Math.sin(t * 0.5) * 3;
-    const ky = 21 + Math.sin(t * 0.83) * 2;
+    const ky = 14.5 + Math.sin(t * 0.83) * 2;
     const kz = 5 + Math.cos(t * 0.4) * 3;
     this.kite.position.set(kx, ky, kz);
     this.kite.rotation.set(0.3, 0.3 + Math.sin(t) * 0.25, Math.sin(t * 1.3) * 0.25 - 0.3);
