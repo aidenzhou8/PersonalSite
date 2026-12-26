@@ -50,7 +50,7 @@ export default function App() {
   const mount = useRef(null);
   const sea = useRef(null);
   const dial = useRef(null);
-  const [open, setOpen] = useState(null);
+  const [open, setOpen] = useState(() => LETTERS.find((l) => `#${l.id}` === location.hash)?.id ?? null); // aidenzhou.dev/#work
   const [sound, setSound] = useState(false);
   const [sailed, setSailed] = useState(false);
   const [whisper, setWhisper] = useState("");
@@ -153,6 +153,11 @@ export default function App() {
   }, []);
 
   const letter = LETTERS.find((l) => l.id === open);
+  // after a click, the keys should go back to the boat, not the button
+  const read = (e, id) => {
+    if (e.detail) e.currentTarget.blur();
+    setOpen(id);
+  };
 
   if (failed)
     return (
@@ -173,7 +178,17 @@ export default function App() {
       {metered ? <output ref={meter} className="meter" /> : null}
       <header className={sailed ? "title away" : "title"}>
         <h1>Aiden Zhou</h1>
-        <p>Hold anywhere to sail</p>
+        <nav aria-label="Letters">
+          {LETTERS.filter((l) => l.id !== "hello").map((l) => (
+            <button key={l.id} type="button" onClick={(e) => read(e, l.id)}>
+              {l.title}
+            </button>
+          ))}
+          <a href="/resume.pdf" target="_blank" rel="noopener noreferrer">
+            Resume
+          </a>
+        </nav>
+        <p className="hold">Hold anywhere to sail</p>
       </header>
       <p className={whisper ? "whisper" : "whisper away"} role="status">
         {whisper}
@@ -189,8 +204,8 @@ export default function App() {
         Go ashore
       </button>
       <div className={ending ? "edge quiet" : "edge"}>
-        <button type="button" onClick={() => setOpen("hello")}>
-          Letters
+        <button type="button" onClick={(e) => read(e, "hello")}>
+          About me
         </button>
         {ending ? (
           <button type="button" onClick={() => sea.current?.finale?.skip()}>

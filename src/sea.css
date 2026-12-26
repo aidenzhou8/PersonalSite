@@ -27,7 +27,7 @@
 
 .title {
   position: absolute;
-  top: 13vh;
+  top: 10vh;
   left: 0;
   right: 0;
   text-align: center;
@@ -43,6 +43,78 @@
 .title p {
   margin-top: 1rem;
   font-size: 1.15rem;
+}
+.title p,
+.title nav {
+  text-shadow: 0 0 3px rgb(70 35 75 / 0.35), 0 1px 12px rgb(60 30 70 / 0.6);
+}
+.title nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 0.7rem;
+}
+.title nav > * {
+  padding: 0.55rem 0.75rem;
+  font-size: 1.3rem;
+  line-height: 1.2;
+  pointer-events: auto;
+}
+/* the hint sits down by the boat, where the Go ashore button will be */
+.title .hold {
+  position: fixed;
+  bottom: 5.5rem;
+  left: 0;
+  right: 0;
+  margin: 0;
+  font-style: italic;
+}
+@media (min-width: 60rem) and (min-height: 30.01rem) {
+  .title .hold {
+    bottom: 8.9rem;
+    left: calc(50% + 8.5rem);
+    right: auto;
+  }
+}
+/* a phone on its side */
+@media (max-height: 30rem) and (min-width: 34rem) {
+  .title {
+    top: 5vh;
+  }
+  .title h1 {
+    font-size: 2.6rem;
+  }
+  .title p {
+    margin-top: 0.4rem;
+    font-size: 1rem;
+  }
+  .title nav {
+    margin-top: 0;
+  }
+  .title nav > * {
+    padding: 0.55rem 0.6rem;
+    font-size: 1.1rem;
+  }
+  .title .hold {
+    bottom: calc(max(1.4rem, env(safe-area-inset-bottom)) + 0.55rem);
+    left: 8.2rem;
+    right: auto;
+  }
+}
+/* a phone held upright: one line of links */
+@media (max-width: 34rem) {
+  .title nav > * {
+    padding: 0.75rem min(0.6rem, 2vw);
+    font-size: min(1.12rem, 4.6vw);
+  }
+}
+/* once it has faded, it can't be pressed */
+.title.away {
+  visibility: hidden;
+  transition: opacity 2.4s ease, visibility 0s 2.4s;
+}
+.title.away nav > * {
+  pointer-events: none;
 }
 
 .whisper {
@@ -139,6 +211,7 @@
 }
 /* on a touch screen, hover would stick after a tap */
 @media (hover: hover) {
+  .title nav > :hover,
   .edge button:hover {
     text-decoration: underline;
     text-underline-offset: 4px;
