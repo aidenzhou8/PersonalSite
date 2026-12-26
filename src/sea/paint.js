@@ -120,8 +120,9 @@ const COMMON = /* glsl */ `
     float mist = exp(-max(y, 0.) * .13) * smoothstep(30., 190., dist);
     return murk(mix(col, far_(d), mist * .8), d, dist);
   }
-  // 1 at the rim of the world, where everything has to have gone
-  float rim(float dist){ return smoothstep(mix(232., 150., clamp(cameraPosition.y / 160., 0., 1.)), 264., dist); }
+  // 1 at the rim of the world, where everything has to have gone. Only from high up: from the
+  // boat, far things have already sunk behind the horizon
+  float rim(float dist){ float y = abs(cameraPosition.y); return smoothstep(40., 90., y) * smoothstep(mix(232., 150., clamp(y / 160., 0., 1.)), 264., dist); }
 `;
 
 const FOG = /* glsl */ `
@@ -274,7 +275,7 @@ const SKY = /* glsl */ `
       }
 `;
 
-/** Air for solid things. Last of all, at the rim, they dissolve into exactly what is behind them. */
+/** Air for solid things. Seen from high up, at the rim, they dissolve into exactly what is behind them. */
 const DISTANCE = /* glsl */ `
   vec3 distant(vec3 col, vec3 wp){
     vec3 d = wp - cameraPosition; float dist = reach(d); d = normalize(d);

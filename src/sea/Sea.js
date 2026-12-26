@@ -1048,10 +1048,15 @@ export class Sea {
 
     this.floating = damp(this.floating || 0, this.afloat, 0.38, dt);
     P.U.uAloft.value = this.floating;
+    // Far islands go down behind the horizon, whole and solid, as ships do. From high up there's
+    // no horizon to go behind, and they fade instead (see `rim` in paint.js).
+    const low = 1 - THREE.MathUtils.smoothstep(this.camera.position.y, 40, 90);
     for (const o of this.things) {
       const x = this.x + wrap(o.x - this.x);
       const z = this.z + wrap(o.z - this.z);
-      const up = o.lift * this.floating;
+      o.tall ??= new THREE.Box3().setFromObject(o.group).max.y - o.group.position.y + 2;
+      const down = Math.max(0, Math.hypot(x - this.x, z - this.z) - 172) / 92;
+      const up = o.lift * this.floating - down * down * (o.tall + o.lift * this.floating) * low;
       o.group.position.set(x, up + Math.sin(t * 0.35 + o.phase) * 0.9 * this.floating, z);
     }
 
