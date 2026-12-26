@@ -538,7 +538,7 @@ export class Finale {
     const focus = V(boat.x, boat.y + lerp(1.6, 0, smoothstep(c, 0, 0.3)), boat.z).lerp(this.centre.clone().setZ(this.centre.z + 15), r); // leaving room for words underneath
     const dive = Math.max(0, -this.pitch); // its tail comes up as its nose goes down: stay clear
     const ride = lerp(13, 56, smoothstep(c, 0.02, 0.4)) + dive * 24;
-    const dist = r > 0 ? Math.exp(lerp(Math.log(ride), Math.log(this.far), r)) : ride;
+    const dist = (r > 0 ? Math.exp(lerp(Math.log(ride), Math.log(this.far), r)) : ride) * lerp(clamp(sea.zoomed, 0.9, 1.7), clamp(sea.zoomed, 0.9, 1.15), r);
     let yaw = lerp(this.yaw, this.north ?? 0, r);
     // the sky cat goes left of the middle, with the moon beside it, on any shape of screen
     const across = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;

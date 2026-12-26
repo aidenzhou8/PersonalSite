@@ -74,24 +74,14 @@ function lump(x, y, z) {
   );
 }
 
-/** One body of rock: rounded above the water, tapering to a root below it. */
-export function rockGeometry({ r, h, depth, seed, dome = 3, squash = 1, crag = 0 }) {
-  const A = 64;
-  const low = 14;
-  const high = crag ? 52 : 34;
+/** One standing stone: rounded above the water, tapering to a root below it. */
+function rockGeometry({ r, h, depth, seed, dome = 3 }) {
+  const A = 40;
+  const low = 8;
+  const high = 26;
   const pos = [];
   const idx = [];
   const off = seed * 9.17;
-  // three families of sea stack: flat-topped mesas, leaning fins, stepped terraces
-  const kind = Math.floor(seed * 97) % 3;
-  const taper = [0.2, 0.62, 0.5][kind];
-  const steps = 3 + (Math.floor(seed * 53) % 3);
-  const lean = crag ? [0.05, 0.32, 0.12][kind] * r : 0;
-  const la = seed * 40;
-  if (crag) {
-    dome = [16, 5, 14][kind];
-    squash = [0.85, 0.55, 0.9][kind];
-  }
   for (let j = 0; j <= low + high; j++) {
     let y, R;
     if (j < low) {
@@ -99,25 +89,16 @@ export function rockGeometry({ r, h, depth, seed, dome = 3, squash = 1, crag = 0
       y = -depth * u;
       R = r * Math.pow(1 - u, 0.62);
     } else {
-      const u = (j - low) / high;
-      const e = 1 - Math.pow(1 - u, 1.7);
+      const e = 1 - Math.pow(1 - (j - low) / high, 1.7);
       y = h * e;
       R = r * Math.pow(Math.max(0, 1 - Math.pow(e, dome)), 0.5);
-      if (crag) {
-        // broad at the foot, stepped back in ledges as it climbs
-        const l = e * steps;
-        const stepped = (Math.floor(l) + THREE.MathUtils.smoothstep(l - Math.floor(l), 0.78, 1)) / steps;
-        const climb = kind === 2 ? stepped : e * 0.6 + stepped * 0.4;
-        R *= 1.12 - taper * climb + 0.05 * Math.sin(y * 0.9 + seed * 20) + 0.04 * Math.sin(y * 2.3 + seed * 7);
-      }
     }
     for (let i = 0; i < A; i++) {
       const a = (i / A) * Math.PI * 2;
       const cx = Math.cos(a);
       const cz = Math.sin(a);
-      const k = 1 + (0.34 + crag * 0.12) * lump(cx * 1.3 + off, (y / r) * 0.9 + off, cz * 1.3 - off);
-      const lx = lean * Math.pow(Math.max(y, 0) / h, 1.6);
-      pos.push(cx * R * k + Math.cos(la) * lx, y + (R / r) * lump(cx + off, 2, cz) * Math.min(h, 6) * 0.22, cz * R * k * squash + Math.sin(la) * lx);
+      const k = 1 + 0.34 * lump(cx * 1.3 + off, (y / r) * 0.9 + off, cz * 1.3 - off);
+      pos.push(cx * R * k, y + (R / r) * lump(cx + off, 2, cz) * Math.min(h, 6) * 0.22, cz * R * k);
     }
   }
   for (let j = 0; j < low + high; j++)
@@ -135,83 +116,10 @@ export function rockGeometry({ r, h, depth, seed, dome = 3, squash = 1, crag = 0
 
 const STONE = new THREE.Color("#dcc6b6");
 const MOSS = [new THREE.Color("#7fa588"), new THREE.Color("#a9b777"), new THREE.Color("#5f9490")];
-const SAND = new THREE.Color("#ecdcbd");
-
-export function addRock(pile, opts, at = [0, 0, 0]) {
-  const geo = rockGeometry(opts);
-  const moss = MOSS[Math.floor(opts.seed * 7) % 3];
-  const tops = [];
-  pile.add(geo, M(...at), (col, v, n) => {
-    const wob = Math.sin(v.x * 1.1) * Math.cos(v.z * 1.3) * 0.12;
-    col.copy(STONE);
-    if (v.y < 1.1 && v.y > -0.6 && opts.h < 12) col.copy(SAND);
-    if (v.y > 1 && n.y + wob > 0.5) col.copy(moss);
-    if (v.y > 1.3 && n.y > 0.72) tops.push(v.clone());
-  });
-  tops.ground = geo;
-  return tops;
-}
-
-const LEAVES = ["#3f7f78", "#58957a", "#2f6a73", "#7fa968"];
-const WARM = ["#e8825a", "#efa35c", "#d9606a"];
-
-export function addTree(pile, at, s, rand, warm = false) {
-  const lean = (rand() - 0.5) * 0.35;
-  pile.add(cyl, M(at.x + lean * s, at.y + s * 0.8, at.z, 0.13 * s, 2 * s, 0.13 * s, 0, 0, -lean * 0.6), "#7b5a58");
-  const pick = warm ? WARM : LEAVES;
-  const col = pick[Math.floor(rand() * pick.length)];
-  const count = 3 + Math.floor(rand() * 3);
-  for (let k = 0; k < count; k++) {
-    const a = rand() * 6.28;
-    const d = k ? 0.65 * s : 0;
-    const q = (k ? 0.65 + rand() * 0.35 : 1.05) * s;
-    pile.add(
-      small,
-      M(at.x + lean * 2 * s + Math.cos(a) * d, at.y + s * (2.1 + rand() * 0.6), at.z + Math.sin(a) * d, q, q * 0.82, q),
-      col,
-      { sway: 0.35 * s }
-    );
-  }
-}
-
-export function addReeds(pile, at, rand) {
-  const h = 0.8 + rand() * 1.3;
-  const w = 0.06;
-  const g = new THREE.BufferGeometry();
-  const l = (rand() - 0.5) * 0.7;
-  g.setAttribute("position", new THREE.Float32BufferAttribute([-w, 0, 0, w, 0, 0, l, h, l], 3));
-  g.setAttribute("normal", new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
-  pile.add(g, M(at.x, at.y - 0.1, at.z, 1, 1, 1, 0, rand() * 6.28), rand() > 0.85 ? "#f0a37a" : "#9fb77c", {
-    sway: (v) => (v.y > at.y + 0.3 ? 1 : 0),
-  });
-}
 
 function limb(pile, pts, r, color) {
   const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, r, 8);
   pile.add(g, M(), color);
-}
-
-/** The old tree. Returns where its swing hangs. */
-export function addGreatTree(pile, y, rand) {
-  const bark = "#80595c";
-  limb(pile, [V(0, y - 1.5, 0), V(0.6, y + 4, 0.3), V(-0.6, y + 8, 0), V(0.6, y + 13, 0)], 1.15, bark);
-  limb(pile, [V(0, y + 6, 0), V(3.5, y + 9.6, 0.8), V(8.4, y + 10.8, 1)], 0.5, bark);
-  limb(pile, [V(-0.4, y + 7, 0), V(-4, y + 10, -1), V(-7, y + 13, -1.5)], 0.5, bark);
-  limb(pile, [V(0, y + 8, 0), V(1, y + 11, -3), V(2, y + 14, -5)], 0.42, bark);
-  for (let k = 0; k < 7; k++) {
-    const a = (k / 7) * 6.28;
-    limb(pile, [V(0, y + 0.8, 0), V(Math.cos(a) * 1.5, y, Math.sin(a) * 1.5), V(Math.cos(a) * 3.4, y - 1.4, Math.sin(a) * 3.4)], 0.36, bark);
-  }
-  const cols = ["#f2a08d", "#f7c1a6", "#e87f79", "#f6d3c0", "#ee9180"];
-  for (let k = 0; k < 74; k++) {
-    const a = rand() * 6.28;
-    const e = Math.pow(rand(), 0.6);
-    const d = e * 9.4;
-    const s = 1.5 + rand() * 1.6;
-    const yy = y + 12.6 + Math.sqrt(1 - e * e * 0.9) * 5.4 * (0.35 + rand() * 0.65);
-    pile.add(small, M(Math.cos(a) * d, yy, Math.sin(a) * d, s, s * 0.72, s), cols[Math.floor(rand() * cols.length)], { sway: 0.5 });
-  }
-  return V(6.6, y + 10.4, 1);
 }
 
 export function swingGeometry(len) {
@@ -221,16 +129,118 @@ export function swingGeometry(len) {
   return p.build();
 }
 
-export function addHouse(pile, y) {
-  pile.add(box, M(0, y + 1.3, 0, 4.2, 3, 3.2), "#f4ead8");
-  const roof = new THREE.CylinderGeometry(1, 1, 1, 3);
-  roof.rotateX(-Math.PI / 2);
-  pile.add(roof, M(0, y + 3.55, 0, 3, 1.65, 4.1), "#c8553d");
-  pile.add(box, M(1.3, y + 4.6, -0.6, 0.6, 2, 0.6), "#d8b9a5");
-  pile.add(box, M(0, y + 0.85, 1.62, 0.9, 1.9, 0.1), "#2f6a73");
-  for (const x of [-1.35, 1.35]) pile.add(box, M(x, y + 1.6, 1.62, 0.75, 0.85, 0.1), "#6e8fa3", { glow: 1 });
-  pile.add(box, M(2.12, y + 1.6, 0, 0.1, 0.85, 1), "#6e8fa3", { glow: 1 });
-  pile.add(box, M(-2.12, y + 1.6, 0, 0.1, 0.85, 1), "#6e8fa3", { glow: 1 });
+/** Somebody's house. The door faces +z, and somebody has clearly been looking after it. */
+export function addHouse(pile, y, rand) {
+  const wall = "#f7eddb";
+  const wood = "#8a6460";
+  const teal = "#2f6a73";
+  const jitter = (hex, k) => new THREE.Color(hex).multiplyScalar(1 + (rand() - 0.5) * k);
+  // rough stones along the bottom, plaster above
+  pile.add(box, M(0, y + 0.1, 0, 4.36, 0.9, 3.36), "#c9b3a8");
+  for (let k = 0; k < 26; k++) {
+    const side = k % 4;
+    const u = rand() - 0.5;
+    const at = side < 2 ? [u * 4.1, side ? 1.68 : -1.68] : [side === 2 ? 2.18 : -2.18, u * 3.1];
+    pile.add(small, M(at[0], y + 0.15 + rand() * 0.34, at[1], 0.2 + rand() * 0.12, 0.13, 0.2 + rand() * 0.1), jitter(k % 3 ? "#bba49c" : "#d9c5b6", 0.2));
+  }
+  pile.add(box, M(0, y + 1.6, 0, 4.2, 2.5, 3.2), wall);
+  const gable = new THREE.BufferGeometry();
+  gable.setAttribute("position", new THREE.Float32BufferAttribute([-2.1, 0, 0, 2.1, 0, 0, 0, 1.78, 0], 3));
+  gable.setAttribute("normal", new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+  pile.add(gable, M(0, y + 2.84, 1.6), wall);
+  pile.add(gable, M(0, y + 2.84, -1.6, 1, 1, 1, 0, Math.PI, 0), wall);
+  for (const z of [1.63, -1.63]) {
+    pile.add(box, M(0, y + 2.86, z, 4.3, 0.15, 0.1), wood);
+    pile.add(box, M(0, y + 3.6, z, 0.13, 1.5, 0.08), wood);
+  }
+  // the roof goes on in courses, no two quite the same red
+  const slope = Math.atan2(1.78, 2.1);
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < 6; k++) {
+      const u = (k + 0.5) / 6;
+      const out = 2.62 * (1 - u);
+      for (let q = 0; q < 5; q++)
+        pile.add(box, M(s * out, y + 4.72 - out * Math.tan(slope) + 0.02 + rand() * 0.03, (q - 2) * 0.84, 0.66, 0.13, 0.86, 0, 0, -s * (slope - 0.12)), jitter("#c9553c", 0.26));
+    }
+    for (const z of [2.13, -2.13]) pile.add(box, M(s * 1.31, y + 4.62 - 1.31 * Math.tan(slope), z, 3.42, 0.2, 0.1, 0, 0, -s * slope), "#fdf3e2");
+  }
+  pile.add(cyl, M(0, y + 4.8, 0, 0.13, 4.3, 0.13, Math.PI / 2), "#a8432f");
+  // the chimney
+  pile.add(box, M(1.2, y + 4.5, -0.7, 0.66, 2.1, 0.66), "#cdaa9b");
+  pile.add(box, M(1.2, y + 5.55, -0.7, 0.84, 0.16, 0.84), "#b08d84");
+  pile.add(cyl, M(1.2, y + 5.82, -0.7, 0.17, 0.42, 0.17), "#b5533f");
+
+  const window_ = (x, yy, z, turn, w = 0.74) => {
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    const put = (dx, dy, dz, sx, sy, sz, col, o) => pile.add(box, M(x + dx * c + dz * s, yy + dy, z - dx * s + dz * c, sx, sy, sz, 0, turn, 0), col, o);
+    put(0, 0, 0, w + 0.2, 1.06, 0.1, "#fdf6e8");
+    put(0, 0, 0.04, w, 0.86, 0.08, "#7590a2", { glow: 1 });
+    put(0, 0, 0.09, 0.06, 0.86, 0.04, "#fdf6e8");
+    put(0, 0.08, 0.09, w, 0.06, 0.04, "#fdf6e8");
+    for (const d of [-1, 1]) put(d * (w / 2 + 0.3), 0, 0.05, 0.36, 1.02, 0.08, teal);
+    // a box of something red under each
+    put(0, -0.66, 0.17, w + 0.24, 0.2, 0.26, wood);
+    for (let k = 0; k < 6; k++) {
+      const dx = (k / 5 - 0.5) * w;
+      pile.add(small, M(x + dx * c + 0.2 * s, yy - 0.5 + rand() * 0.08, z - dx * s + 0.2 * c, 0.12, 0.1, 0.12), k % 2 ? "#6d9a6c" : k % 4 ? "#e8685a" : "#f7c1a6", { sway: 0.1 });
+    }
+  };
+  for (const x of [-1.3, 1.3]) window_(x, y + 1.82, 1.6, 0, 0.62);
+  window_(2.1, y + 1.82, 0.1, Math.PI / 2);
+  window_(-2.1, y + 1.82, 0.1, -Math.PI / 2);
+  window_(-0.95, y + 1.82, -1.6, Math.PI);
+  window_(1.05, y + 1.82, -1.6, Math.PI);
+  // the door, its step, and the lamp over it
+  pile.add(box, M(0, y + 1.22, 1.62, 1.12, 2.1, 0.1), "#fdf6e8");
+  pile.add(box, M(0, y + 1.17, 1.67, 0.88, 1.95, 0.1), teal);
+  pile.add(box, M(0, y + 1.72, 1.73, 0.4, 0.42, 0.03), "#7590a2", { glow: 1 });
+  pile.add(small, M(0.3, y + 1.1, 1.75, 0.06), "#f0b65c");
+  pile.add(box, M(0, y + 0.16, 2, 1.5, 0.2, 0.75), "#d9c5b6");
+  pile.add(small, M(0.0, y + 2.52, 1.82, 0.13, 0.17, 0.13), "#ffd99a", { glow: 1 });
+  // roses have got as far as the eaves
+  for (let k = 0; k < 46; k++) {
+    const u = rand();
+    const up = u * 2.7;
+    const x = -2.02 + Math.sin(u * 5) * 0.16 + (rand() - 0.5) * 0.5 * (0.4 + u);
+    pile.add(small, M(x + u * u * 0.7, y + 0.2 + up, 1.72, 0.17, 0.15, 0.1), k % 4 === 0 ? "#f28f86" : k % 7 === 0 ? "#fbd3c2" : k % 2 ? "#5f8f6b" : "#7ba673", { sway: 0.08 });
+  }
+}
+
+/** Things around a house: a washing line, a fence, a woodpile. `y` gives the height of the ground. */
+export function addYard(pile, y, rand) {
+  const wood = "#9b7a6c";
+  const [ax, az, bx, bz] = [-6.4, -3.4, -3.4, -6.4];
+  for (const [x, z] of [[ax, az], [bx, bz]]) {
+    pile.add(cyl, M(x, y(x, z) + 1.05, z, 0.07, 2.5, 0.07), wood);
+    pile.add(box, M(x, y(x, z) + 2.15, z, 0.7, 0.08, 0.08, 0, Math.PI / 4, 0), wood);
+  }
+  const top = Math.min(y(ax, az), y(bx, bz)) + 2.05;
+  const turn = Math.atan2(-(bz - az), bx - ax);
+  const long = Math.hypot(bx - ax, bz - az);
+  pile.add(cyl, M((ax + bx) / 2, top, (az + bz) / 2, 0.018, long, 0.018, 0, turn, Math.PI / 2), "#fdf6e8");
+  ["#fdf6e8", "#e8685a", "#8fb4b8", "#fdf6e8", "#f0c47c"].forEach((col, k) => {
+    const u = 0.16 + k * 0.17;
+    const h = [0.95, 0.6, 0.75, 1.05, 0.55][k];
+    const cloth = new THREE.PlaneGeometry(0.52, h, 1, 3);
+    cloth.translate(0, -h / 2, 0);
+    pile.add(cloth, M(ax + (bx - ax) * u, top, az + (bz - az) * u, 1, 1, 1, 0, turn, 0), col, { sway: (v) => (top - v.y) * 1.3 });
+  });
+  // pickets either side of the path, not quite straight
+  for (const s of [-1, 1])
+    for (let k = 0; k < 7; k++) {
+      const z = 3.9 + k * 0.62;
+      const x = s * 1.25 + Math.sin(z * 0.7) * 0.5;
+      if (y(x, z) < 1.7) continue;
+      pile.add(box, M(x, y(x, z) + 0.34, z, 0.09, 0.95, 0.16, (rand() - 0.5) * 0.12, 0, (rand() - 0.5) * 0.12), "#fdf3e2");
+      if (k < 6 && y(x, z + 0.62) > 1.7) pile.add(box, M(s * 1.25 + Math.sin((z + 0.31) * 0.7) * 0.5, y(x, z) + 0.5, z + 0.31, 0.06, 0.09, 0.7), "#fdf3e2");
+    }
+  for (let k = 0; k < 9; k++) {
+    const row = k < 5 ? 0 : 1;
+    const x = 2.62 + (row ? 0.02 : 0);
+    const z = -1.3 + (row ? k - 4.5 : k) * 0.3;
+    pile.add(cyl, M(x, y(2.6, -0.7) + 0.16 + row * 0.27, z, 0.15, 0.7, 0.15, 0, 0, Math.PI / 2), k % 2 ? "#c79a7c" : "#a97f6e");
+  }
 }
 
 export function kiteGeometry() {
@@ -328,19 +338,6 @@ export function paperBoatGeometry() {
   const sail = [[0, 2.15, -0.35], [0, 0.35, -1.45], [0, 0.35, 0.75], [0.34, 0.45, -0.35], [-0.34, 0.45, -0.35]];
   p.add(tri(sail, [[0, 3, 1], [0, 2, 3], [0, 1, 4], [0, 4, 2]]), M(), "#fffaf0");
   return p.build();
-}
-
-/** Trees keep their distance: never two in one spot, never one on another's head. */
-export function plant(pile, tops, count, size, rand, warm = () => false, ok = () => true) {
-  const taken = (pile.planted ||= []);
-  for (let tries = 0, made = 0; tries < count * 12 && made < count && tops.length; tries++) {
-    const at = tops[Math.floor(rand() * tops.length)];
-    const s = size();
-    if (!ok(at) || taken.some((q) => Math.hypot(q.x - at.x, q.z - at.z) < (q.s + s) * 1.15)) continue;
-    taken.push({ x: at.x, z: at.z, s });
-    addTree(pile, at, s, rand, warm());
-    made++;
-  }
 }
 
 export function umbrellaGeometry() {
@@ -476,6 +473,9 @@ export function lanternGeometry() {
 }
 export function stoneGeometry(h, seed) {
   const p = new Pile();
-  addRock(p, { r: 1.05, h, depth: 3, seed, dome: 5 });
+  p.add(rockGeometry({ r: 1.05, h, depth: 3, seed, dome: 5 }), M(), (col, v, n) => {
+    col.copy(STONE).multiplyScalar(0.94 + 0.12 * Math.sin(v.y * 1.3 + seed * 30));
+    if (v.y > 1 && n.y + Math.sin(v.x * 1.1) * Math.cos(v.z * 1.3) * 0.12 > 0.5) col.copy(MOSS[Math.floor(seed * 7) % 3]);
+  });
   return p.build();
 }

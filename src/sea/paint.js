@@ -37,6 +37,10 @@ export const U = {
   // for the ending: how still the sea is, and who is under it (x, z, heading, glow)
   uStill: { value: 0 },
   uGuest: { value: new THREE.Vector4(0, 0, 0, 0) },
+  // how near each point of the sea is to a shore
+  uShore: { value: null },
+  uAloft: { value: 0 },
+  uBack: { value: 0 }, // how much further back than usual the camera is standing
 };
 
 function sample(t, key, out) {
@@ -81,7 +85,7 @@ export function setHour(t) {
 }
 
 const COMMON = /* glsl */ `
-  uniform float uTime, uNight, uRain, uFog, uAurora, uBow, uStill;
+  uniform float uTime, uNight, uRain, uFog, uAurora, uBow, uStill, uAloft, uBack;
   uniform vec3 uTop, uMid, uHor, uLight, uShade, uSun, uMoon, uKey;
   float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float noise(vec2 p){
@@ -101,13 +105,23 @@ const COMMON = /* glsl */ `
   // what lies past the edge of sight; when the sea is still, it mirrors the sky all the way down
   vec3 far_(vec3 d){ return skyBase(normalize(vec3(d.x, max(.015, -d.y * uStill), d.z))); }
   // air is thick along the water and thin above it, so the world is clear from high up
-  float reach(vec3 d){ return max(length(d.xz), length(d) * .3); }
+  float reach(vec3 d){ return max(0., max(length(d.xz), length(d) * .3) - uBack); }
   // weather between the eye and a thing: fog swallows, rain only veils
   vec3 murk(vec3 col, vec3 d, float dist){
     float f = uFog * .98 * (1. - exp(-pow(dist / 46., 1.7)));
     f = max(f, uRain * .6 * (1. - exp(-dist / 150.)));
     return mix(col, far_(d), f);
   }
+  // far off, things turn cool and quiet but keep their form, and stand in mist
+  vec3 recede(vec3 col, vec3 d, float dist, float y){
+    float f = 1. - exp(-pow(dist / 180., 2.1));
+    vec3 cool = mix(uHor, mix(uMid, uShade, .62), .66);
+    col = mix(col, cool, f * .86);
+    float mist = exp(-max(y, 0.) * .13) * smoothstep(30., 190., dist);
+    return murk(mix(col, far_(d), mist * .8), d, dist);
+  }
+  // 1 at the rim of the world, where everything has to have gone
+  float rim(float dist){ return smoothstep(mix(232., 150., clamp(cameraPosition.y / 160., 0., 1.)), 264., dist); }
 `;
 
 const FOG = /* glsl */ `
@@ -122,24 +136,70 @@ const FOG = /* glsl */ `
 `;
 
 const SKY = /* glsl */ `
-      float ridge(vec2 a, float k, float base, float amp){
-        return base + amp * (fbm(a * k + k) - .35) + amp * .10 * (noise(a * k * 9.) - .5);
+      float folds(vec2 p){
+        float s = 0., a = .5;
+        for(int i=0;i<4;i++){ float n = 1. - abs(2. * noise(p) - 1.); s += a * n * n; p = p * 2.03 + vec2(17.3, 9.1); a *= .5; }
+        return s / .9375;
       }
-      vec3 range(vec3 k, vec3 d, float f, float base, float amp, float depth, float cool){
-        if(d.y > base + amp * .72) return k;
-        vec2 a = normalize(d.xz);
-        float h = ridge(a, f, base, amp);
-        float in_ = smoothstep(h + .0025, h - .0025, d.y);
+      // hills come and go around the horizon; between them there is only sea
+      float crest(vec2 a, float f, float base, float amp, float jag, float seed){
+        float here = smoothstep(.30, .68, noise(a * 1.7 + seed));
+        vec2 p = a * f + seed;
+        return base * here + amp * here * (mix(fbm(p), folds(p), jag) - .12);
+      }
+      vec3 range(vec3 k, vec3 d, float f, float base, float amp, float jag, float seed, float depth, float cool, float snow){
+        if(d.y > base + amp * .9) return k;
+        vec2 a = normalize(d.xz), t = vec2(-a.y, a.x);
+        float h = crest(a, f, base, amp, jag, seed);
+        float in_ = smoothstep(h + .0018, h - .0018, d.y) * smoothstep(.0, .006, h);
         if(in_ <= 0.) return k;
         // slopes that face the sun catch it; the edge wanders down the hill
         vec3 src = uNight > .5 ? uMoon : uSun;
         float side = sign(a.x * src.z - a.y * src.x);
         float down = (h - d.y) / amp;
-        vec2 s = a + vec2(-a.y, a.x) * side * (down * .16 + (noise(vec2(a.x * 30., d.y * 70.)) - .5) * .03);
-        float slope = ridge(s + vec2(-a.y, a.x) * .03 * side, f, base, amp) - ridge(s, f, base, amp);
-        float lit = smoothstep(-.0005, -.009, slope) * smoothstep(.75, .0, down);
+        float rag = noise(vec2(dot(a, vec2(31., 17.)), d.y * 60.) + a * 30.) - .5;
+        vec2 s = a + t * side * (down * .13 + rag * .02);
+        float slope = crest(s + t * .022 * side, f, base, amp, jag, seed) - crest(s, f, base, amp, jag, seed);
+        float lit = smoothstep(.0008, -.006, slope) * smoothstep(.95, .1, down);
         vec3 body = mix(uHor, mix(uMid, uShade, cool), depth);
-        body = mix(body, mix(uHor, uLight, .5), lit * mix(.30, .15, uNight));
+        vec3 sun = mix(uHor, uLight, .55);
+        body = mix(body, sun, lit * mix(.42, .22, uNight));
+        float cap = smoothstep(-.012, .012, d.y - amp * .36 - base + rag * .05) * snow;
+        body = mix(body, mix(mix(uHor, uShade, .22), uLight, .35 + lit * .5), cap * mix(.75, .3, uNight));
+        body = mix(body, uHor, smoothstep(.055, .0, d.y) * .5);
+        return mix(k, body, in_);
+      }
+      // one great mountain, a little east of north: a long climb from the west to a
+      // leaning horn, a drop, and two lesser summits that never got over it
+      vec3 summit(vec3 k, vec3 d){
+        vec2 a = normalize(d.xz);
+        float x = atan(dot(a, vec2(.9915, .13)), dot(a, vec2(.13, -.9915)));
+        if(abs(x) > .8 || d.y > .20) return k;
+        float jag = folds(vec2(x * 8.5 + 3.4, 5.)) - .42;
+        vec3 at = vec3(.03, .235, -.30), top = vec3(.176, .112, .088);
+        vec3 wide = vec3(x < .03 ? .60 : .30, x < .235 ? .24 : .40, .30);
+        vec3 hs = top * pow(max(vec3(0.), 1. - abs(x - at) / wide), vec3(x < .03 ? 1.75 : 1.15, 1.3, 1.35));
+        float hm = max(hs.x, max(hs.y, hs.z));
+        float h = hm + jag * .05 * smoothstep(.0, .09, hm) * (1. - .55 * smoothstep(.13, .176, hm));
+        float in_ = smoothstep(h + .0014, h - .0014, d.y) * smoothstep(.0, .008, h);
+        if(in_ <= 0.) return k;
+        float cx = hs.x == hm ? at.x : hs.y == hm ? at.y : at.z, up = hs.x == hm ? top.x : hs.y == hm ? top.y : top.z;
+        // spurs fan out from each summit, narrow at the top and wide below
+        float q = (x - cx) / (up + .045 - d.y);
+        float bend = noise(vec2(q * 2.2, d.y * 26.)) * .5;
+        float spur = folds(vec2(q * 1.5 + cx * 40. + bend, 2. + d.y * 7.));
+        vec3 src = uNight > .5 ? uMoon : uSun;
+        float side = sign(atan(src.x, -src.z) - .13 - cx);
+        float lit = smoothstep(-.10, .12, side * q * .22 + (spur - .43) * 1.3 - .03);
+        float line = .066 + (spur - .45) * .085 + (noise(vec2(q * 9., d.y * 90.)) - .5) * .016;
+        float snow = smoothstep(-.0025, .0025, d.y - line);
+        // too steep for it to lie, high on the dark side
+        snow *= 1. - .85 * smoothstep(.52, .62, noise(vec2(q * 5. + 3., d.y * 44.))) * (1. - lit);
+        vec3 rock = mix(uHor, mix(uMid, uShade, .6), .5);
+        rock = mix(rock, mix(uHor, uLight, .45), lit * mix(.36, .2, uNight));
+        vec3 white = mix(mix(uHor, uShade, .36), mix(uHor, uLight, .85), lit * mix(1., .62, uNight));
+        vec3 body = mix(rock, white, snow * mix(.95, .6, uNight));
+        body = mix(body, uHor, smoothstep(.10, .0, d.y) * .8);
         return mix(k, body, in_);
       }
       // three curtains hung around the sky, crisp at the hem and fading upwards
@@ -201,37 +261,34 @@ const SKY = /* glsl */ `
           k = mix(k, k * .72 + hue * .5, smoothstep(0., .15, x) * smoothstep(1., .85, x) * uBow * .75);
         }
 
-        // mountains too far away to ever reach, each range with a lit side
-        k = range(k, d, 2.6, .055, .17, .34, .5);
-        k = range(k, d, 5.2, .018, .10, .56, .6);
-        k = mix(k, uHor, exp(-max(d.y, 0.) * 55.) * .65);
+        // mountains too far away to ever reach
+        k = range(k, d, 4.6, .012, .150, 1., 11.3, .30, .5, 1.);
+        k = summit(k, d);
+        k = range(k, d, 3.1, .016, .078, .35, 4.7, .46, .55, 0.);
+        k = range(k, d, 8.5, .006, .034, .5, 23.1, .62, .62, 0.);
+        k = mix(k, skyBase(d), uRain * .45 * smoothstep(.3, .1, d.y));
+        k = mix(k, uHor, exp(-max(d.y, 0.) * 70.) * .6);
         k = mix(k, far_(d), smoothstep(0., -.03, d.y));
         k = mix(k, far_(d), uFog * .96 * smoothstep(.62, .06, d.y));
         return k;
       }
 `;
 
-/** Air for solid things: far off they turn cool and quiet but keep their form, and stand in mist. */
+/** Air for solid things. Last of all, at the rim, they dissolve into exactly what is behind them. */
 const DISTANCE = /* glsl */ `
   vec3 distant(vec3 col, vec3 wp){
     vec3 d = wp - cameraPosition; float dist = reach(d); d = normalize(d);
-    float f = 1. - exp(-pow(dist / 180., 2.1));
-    vec3 cool = mix(uHor, mix(uMid, uShade, .62), .66);
-    col = mix(col, cool, f * .86);
-    float mist = exp(-max(wp.y, 0.) * .13) * smoothstep(30., 190., dist);
-    vec3 hor = far_(d);
-    col = mix(col, hor, mist * .8);
-    // at the rim of the world, dissolve into exactly what is behind
-    float gone = smoothstep(mix(236., 150., clamp(cameraPosition.y / 160., 0., 1.)), 264., dist);
-    if(gone > 0.) col = mix(col, d.y > 0. ? skyAll(d) : hor, gone);
-    return murk(col, d, dist);
+    col = recede(col, d, dist, wp.y);
+    float gone = rim(dist);
+    if(gone > 0.) col = mix(col, d.y > 0. ? skyAll(d) : far_(d), gone);
+    return col;
   }
 `;
 
 const VERT = /* glsl */ `
   attribute vec3 tint; attribute float glow; attribute float sway;
   uniform float uTime, uSwim;
-  varying vec3 vP, vN, vC; varying float vG;
+  varying vec3 vP, vN, vC; varying float vG, vS;
   varying vec3 vLocal;
   void main(){
     vec3 p = position;
@@ -243,24 +300,34 @@ const VERT = /* glsl */ `
     vec4 wp = modelMatrix * vec4(p, 1.);
     float s = sin(uTime * 1.3 + wp.x * .35 + wp.z * .27) + .5 * sin(uTime * 2.3 + wp.x * .9);
     wp.x += s * sway * .16; wp.z += s * sway * .08;
-    vP = wp.xyz; vN = mat3(modelMatrix) * normal; vC = tint; vG = glow;
+    vP = wp.xyz; vN = mat3(modelMatrix) * normal; vC = tint; vG = glow; vS = sway;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
 const FRAG = /* glsl */ `
   ${COMMON} ${SKY} ${DISTANCE}
-  uniform float uLit;
-  varying vec3 vP, vN, vC, vLocal; varying float vG;
+  uniform float uLit, uGrain;
+  varying vec3 vP, vN, vC, vLocal; varying float vG, vS;
   void main(){
     vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
     float x = dot(n, uKey) * .5 + .5;
     float brush = fbm(vLocal.xz * .55 + vLocal.y * vec2(.31, .47)) - .5;
     x += brush * .42;
     vec3 a = vC;
+    float close = 1. - smoothstep(30., 110., length(vP - cameraPosition));
+    // leaves are put down in dabs, so the light arrives on them in pieces
+    float leafy = smoothstep(.02, .08, vS);
+    x += leafy * close * (noise(vLocal.xz * 2.7 + vLocal.y * 2.3) - .5) * .5;
     #ifdef STONE
-      float layer = noise(vec2(vLocal.y * .75 + noise(vLocal.xz * .12) * 3., 4.));
-      a *= mix(.82, 1.09, smoothstep(.35, .62, layer) * (1. - smoothstep(.6,.8,n.y)) + smoothstep(.6,.8,n.y)*.8);
+      float flat_ = smoothstep(.55, .8, n.y), steep = (1. - flat_) * (1. - leafy);
+      // beds that were laid down flat and have since had time to bend, or the marks of rain
+      float bed = noise(vec2(vLocal.y * .5 + fbm(vLocal.xz * .06) * 3.4, 4. + dot(vLocal.xz, vec2(.09, .13))));
+      float run = noise(vec2(dot(vLocal.xz, vec2(.83, .61)) * 1.1 + vLocal.y * .04, vLocal.y * .06 + 9.));
+      float mark = mix(smoothstep(.34, .66, bed), smoothstep(.3, .7, run), uGrain);
+      a *= 1. + steep * (mark - .55) * mix(.17, .24, uGrain);
+      a *= 1. + flat_ * (1. - leafy) * close * (noise(vP.xz * vec2(1.9, 2.6) + noise(vP.xz * .4) * 3.) - .5) * .2;
+      a *= 1. - .2 * steep * smoothstep(.7, .25, vP.y);
     #endif
     a *= 1. + brush * .22;
     // moonlight is softer: shadows borrow blue from the sea, edges melt
@@ -275,6 +342,11 @@ const FRAG = /* glsl */ `
       float star = smoothstep(.36, .0, length(fract(sp) - .5 - (hash(floor(sp)) - .5) * .5)) * step(.62, hash(floor(sp) + 3.));
       k += vec3(.75,.95,1.) * star * uNight * (.6 + .4 * sin(uTime * 2. + hash(floor(sp)) * 30.));
     #endif
+    #ifdef STONE
+      // the sea laps at it
+      float lap = vP.y - .1 - .07 * sin(uTime * 1.1 + (vP.x + vP.z) * .5) - .12 * noise(vP.xz * 1.6 + uTime * .3);
+      k = mix(k, mix(uHor, uLight, .7), smoothstep(.13, .05, abs(lap)) * .6 * (1. - uAloft));
+    #endif
     float g = clamp(vG * uNight + uLit, 0., 1.);
     k = mix(k, vec3(1., .82, .5), g);
     k = distant(k, vP);
@@ -282,13 +354,14 @@ const FRAG = /* glsl */ `
   }
 `;
 
-export function gouache({ stone = false, swim = false } = {}) {
+/** `grain`: 0 for rock in level beds, 1 for rock fluted by the rain. */
+export function gouache({ stone = false, swim = false, grain = 0 } = {}) {
   const defines = {};
   if (stone) defines.STONE = 1;
   if (swim) defines.SWIM = 1;
   return new THREE.ShaderMaterial({
     defines,
-    uniforms: { ...U, uLit: { value: 0 }, uSwim: { value: 0 } },
+    uniforms: { ...U, uLit: { value: 0 }, uSwim: { value: 0 }, uGrain: { value: grain } },
     vertexShader: VERT,
     fragmentShader: FRAG,
     side: THREE.DoubleSide,
@@ -320,7 +393,7 @@ export const waterShader = {
     void main(){ vUv = textureMatrix * vec4(position,1.); vec4 w = modelMatrix*vec4(position,1.); vP = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
   fragmentShader: /* glsl */ `
     ${COMMON} ${FOG}
-    uniform sampler2D tDiffuse; uniform vec4 uRipples[${RIPPLES}]; uniform vec4 uGuest;
+    uniform sampler2D tDiffuse, uShore; uniform vec4 uRipples[${RIPPLES}]; uniform vec4 uGuest;
     varying vec4 vUv; varying vec3 vP;
     void main(){
       vec3 v = cameraPosition - vP; float dist = length(v); v /= dist;
@@ -354,6 +427,13 @@ export const waterShader = {
       fr = mix(fr, .96, uStill);
       vec3 deep = mix(uShade, uTop, .45) * mix(.92, .7, uNight);
       vec3 k = mix(deep, refl, fr);
+      // over sand and rock the water is shallow, and clear, and another colour
+      vec2 bent = p + g * 1.6;
+      float shore = texture2D(uShore, bent / 560.).r * (1. - uAloft);
+      vec3 pale = mix(mix(uHor, vec3(.33, .80, .74), .62) * uLight, vec3(.12, .44, .52), uNight);
+      k = mix(k, pale, smoothstep(.05, .95, shore) * mix(.62, .42, uNight) * (1. - uRain * .4) * mix(1., .5, uStill));
+      float lace = shore + (noise(p * 1.3 + uTime * .12) - .5) * .20 + sin(uTime * .8 + noise(p * .12) * 9.) * .035;
+      k = mix(k, mix(uHor, uLight, .75), (smoothstep(.80, .84, lace) * smoothstep(.95, .88, lace) + .5 * smoothstep(.60, .63, lace) * smoothstep(.69, .65, lace)) * .55 * near);
       // dry-brush strokes on the swell
       float s = noise(p * vec2(.42, .5) + g + uTime * .06);
       k = mix(k, uLight, smoothstep(.75, .79, s) * near * (1. - uStill) * .20 * (1. - uNight * .6) * (1. - uRain));
@@ -453,13 +533,13 @@ export function elsewhereMaterial() {
     uniforms: U,
     vertexShader: `varying vec3 vP, vL; void main(){ vL=position; vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
     fragmentShader: /* glsl */ `
-      ${COMMON} ${FOG} uniform vec3 uOppTop, uOppHor; varying vec3 vP, vL;
+      ${COMMON} ${SKY} ${DISTANCE} uniform vec3 uOppTop, uOppHor; varying vec3 vP, vL;
       void main(){
         float h = vL.y / 11.;
         vec3 k = mix(uOppHor, uOppTop, smoothstep(.05, .9, h + (fbm(vL.xy*.6 + uTime*.1)-.5)*.25));
         vec2 s = vL.xy * 2.2; float r = hash(floor(s));
         k += (1.-uNight) * step(.75, r) * smoothstep(.2, 0., length(fract(s)-.5)) * smoothstep(.2,.5,h);
-        gl_FragColor = vec4(air(k, vP), 1.);
+        gl_FragColor = vec4(distant(k, vP), 1.);
       }`,
   });
 }
@@ -486,12 +566,89 @@ export function driftMaterial({ color, rise = false, size = 1, height = 16 }) {
         vA = smoothstep(0.,.08,k) * smoothstep(1.,${rise ? ".35" : ".9"},k); vR = uTime*2.*(seed-.5) + seed*6.28;
       }`,
     fragmentShader: /* glsl */ `
-      ${COMMON} ${FOG} uniform vec3 uColor; varying float vA, vR; varying vec3 vP;
+      ${COMMON} uniform vec3 uColor; varying float vA, vR; varying vec3 vP;
       void main(){
         vec2 q = gl_PointCoord - .5; float s=sin(vR), k=cos(vR); q = mat2(k,-s,s,k)*q;
         ${rise ? "" : "q.y *= 1.9;"}
         if(length(q) > .46) discard;
-        gl_FragColor = vec4(air(uColor * mix(uLight, uShade*1.4, uNight*.6), vP), vA * ${rise ? ".45" : "1."});
+        vec3 d = vP - cameraPosition; float dist = reach(d);
+        gl_FragColor = vec4(recede(uColor * mix(uLight, uShade*1.4, uNight*.6), normalize(d), dist, vP.y), vA * ${rise ? ".3 * smoothstep(.46, .2, length(q))" : "1."} * (1. - rim(dist)));
+      }`,
+  });
+}
+
+/** Banks of mist: soft upright cards that always face us, standing just in front of what they veil. */
+export function mistMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: U,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      attribute vec2 corner; attribute vec4 card; uniform float uTime; varying vec2 vQ; varying float vSeed; varying vec3 vP;
+      void main(){
+        vec4 w = modelMatrix * vec4(position, 1.);
+        vec3 to = vec3(cameraPosition.x - w.x, 0., cameraPosition.z - w.z);
+        float far = length(to); to /= max(far, .001);
+        w.xyz += to * min(card.z, far * .5);
+        w.xyz += vec3(to.z, 0., -to.x) * (corner.x * card.x + sin(uTime * .05 + card.w * 9.) * card.x * .22);
+        w.y += corner.y * card.y;
+        vQ = corner; vSeed = card.w; vP = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON} varying vec2 vQ; varying float vSeed; varying vec3 vP;
+      void main(){
+        float body = 1. - dot(vQ, vQ);
+        if(body <= 0.) discard;
+        float n = fbm(vQ * vec2(2.1, 1.1) + vSeed * 31. + vec2(uTime * .012, 0.));
+        float a = smoothstep(.30, .62, n * .75 + body * .45 - .18) * smoothstep(0., .5, body);
+        vec3 d = vP - cameraPosition; float dist = reach(d);
+        vec3 k = mix(uHor, uLight, mix(.42, .12, uNight) * smoothstep(-.6, .7, vQ.y + (n - .5)));
+        a *= smoothstep(18., 60., dist) * (1. - rim(dist)) * mix(.62, .4, uNight);
+        a *= 1. - smoothstep(.22, .5, abs(normalize(d).y)); // from above, a card is only an edge
+        gl_FragColor = vec4(murk(k, normalize(d), dist), a);
+      }`,
+  });
+}
+
+/** Small lights over the grass, after dark. */
+export function fireflyMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uPx: { value: 800 } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      attribute float seed; uniform float uTime, uPx, uNight; varying float vA;
+      void main(){
+        vec3 p = position; float s = seed * 61.;
+        p += vec3(sin(uTime * .31 + s) * 1.6, sin(uTime * .47 + s * 2.) * .5, cos(uTime * .27 + s * 3.) * 1.6);
+        vec4 m = modelViewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * m;
+        gl_PointSize = max(1.5, uPx * .5 / -m.z);
+        vA = uNight * smoothstep(.1, .9, sin(uTime * (.8 + seed) + s)) * smoothstep(130., 40., -m.z);
+      }`,
+    fragmentShader: `varying float vA; void main(){ float r = length(gl_PointCoord - .5) * 2.; if(r > 1. || vA < .01) discard; gl_FragColor = vec4((vec3(1.,.95,.6) * smoothstep(.35, .0, r) + vec3(.75,.85,.3) * pow(1. - r, 2.5) * .5) * vA, 1.); }`,
+  });
+}
+
+/** Water going over an edge. uv: across (-1 to 1), and how far along it has come. */
+export function fallsMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: U,
+    transparent: true,
+    side: THREE.DoubleSide,
+    vertexShader: `varying vec2 vQ; varying vec3 vP; void main(){ vQ = uv; vec4 w = modelMatrix * vec4(position, 1.); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON} varying vec2 vQ; varying vec3 vP;
+      void main(){
+        float t = uTime * 7.;
+        float n = noise(vec2(vQ.x * 3.4, vQ.y * .22 - t * .22)) * .65 + noise(vec2(vQ.x * 9., vQ.y * .5 - t * .5)) * .35;
+        vec3 k = mix(mix(uMid, uHor, .45), uLight, smoothstep(.22, .52, n) * mix(.95, .6, uNight));
+        k = mix(k, uLight, smoothstep(5., 0., vP.y) * .5 * (1. - uNight * .5));
+        float a = smoothstep(1., .72, abs(vQ.x) + (n - .5) * .35);
+        vec3 d = vP - cameraPosition; float dist = reach(d);
+        gl_FragColor = vec4(recede(k, normalize(d), dist, vP.y), a * (1. - rim(dist)));
       }`,
   });
 }

@@ -78,8 +78,10 @@ export default function App() {
         },
         near: () => say("Rest here a moment and the cat will go ashore."),
         ashore: () => {
-          if (s.memory.looked) setWhisper("");
-          else say("Drag to look around. Hold still to sail on.");
+          const zoom = matchMedia("(pointer: coarse)").matches ? "pinch" : "scroll";
+          if (!s.memory.zoomed) say(`Drag to look around, ${zoom} to stand further back.`);
+          else if (!s.memory.looked) say("Drag to look around. Hold still to sail on.");
+          else setWhisper("");
           s.remember({ ashore: true });
         },
         door: () => setWhisper(""),

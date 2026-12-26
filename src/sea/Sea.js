@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import * as P from "./paint";
 import * as T from "./things";
+import * as G from "./land";
+import { WORLD } from "./chart";
 import { Sound } from "./sound";
 import { Cat, feeler, stroll } from "./cat";
 import { Rig } from "./rig";
@@ -40,7 +42,9 @@ export class Sea {
     this.paused = false;
     this.things = [];
     this.solids = [];
+    this.terrain = []; // height maps, for the shallows and for keeping the camera out of hillsides
     this.lanterns = [];
+    this.zoom = this.zoomed = 1;
     this.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     this.renderer = new THREE.WebGLRenderer({ powerPreference: "high-performance" });
@@ -62,6 +66,8 @@ export class Sea {
 
     this.solid = P.gouache();
     this.stone = P.gouache({ stone: true });
+    this.fluted = P.gouache({ stone: true, grain: 1 });
+    this.mist = P.mistMaterial();
     this.halo = P.haloTexture();
 
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(900, 40, 24), P.skyMaterial());
@@ -77,6 +83,7 @@ export class Sea {
     this.scene.add(this.water);
 
     this.makeLand();
+    this.chartShallows();
     this.makeBoat();
     this.makeCreatures();
     this.stars = new Stars(this);
@@ -117,12 +124,15 @@ export class Sea {
 
     // the old tree and its swing
     {
-      const t = this.place(26, -62, { lift: 24, solids: [[0, 0, 15.5]] });
+      const t = this.place(26, -62, { lift: 24, solids: [[0, 0, 15]] });
       const p = new T.Pile();
-      const tops = T.addRock(p, { r: 15, h: 4.2, depth: 13, seed: 0.41, dome: 4 });
-      for (let k = 0; k < 170; k++) T.addReeds(p, tops[Math.floor(rand() * tops.length)], rand);
-      const hang = T.addGreatTree(p, 3.8, rand);
-      t.group.add(this.mesh(p.build(), this.stone));
+      const isle = G.meadow({ R: 14.5, h: 4, face: 0.5, flat: 7.5, seed: 41, land: "rose", wild: 0.2 });
+      const tops = G.lay(p, isle, { rings: 40, spokes: 120 });
+      this.chart(t, isle, (x, y, z) => y > 12 && Math.hypot(x, z) < 13);
+      const hang = G.greatTree(p, 3.9, rand);
+      G.shadow(p, tops, [{ x: 0, z: 1, s: 8 }], 0.86);
+      G.sward(p, isle, { count: 210, rand, petals: ["#fbd3c2", "#fff2dc", "#f3b08e"], ok: (x, z) => Math.hypot(x, z) > 3.4 });
+      t.group.add(this.mesh(p.build(), this.stone), this.fireflies(26, isle, rand));
       const rope = hang.y - 5.5;
       this.swing = this.mesh(T.swingGeometry(rope));
       this.swing.position.copy(hang);
@@ -143,8 +153,14 @@ export class Sea {
       const t = this.place(-34, -92, { lift: 13, solids: [[-15, 0, 5.4], [15, 0, 5.4]] });
       t.group.rotation.y = 0.2;
       const p = new T.Pile();
-      p.add(T.archGeometry(1.7), new THREE.Matrix4(), (col, v, n) => col.set(n.y > 0.55 && v.y > 8 ? "#7fa588" : "#dcc6b6"));
-      for (const [x, y] of [[-4, 25.2], [2.2, 26], [6, 24.8]]) T.addTree(p, new THREE.Vector3(x, y, 0), 1.3, rand, rand() > 0.6);
+      const L = G.LANDS.rose;
+      p.add(T.archGeometry(1.7), new THREE.Matrix4(), (col, v, n) => {
+        const w = G.fbm(v.x * 0.2 + 30, v.y * 0.13 + v.z * 0.2, 5, 3);
+        col.copy(L.rock).lerp(L.dark, THREE.MathUtils.clamp((w - 0.4) * 2.4, 0, 1));
+        if (v.y > 7 && n.y + (w - 0.5) * 0.7 > 0.5) col.copy(L.grass).lerp(L.dry, THREE.MathUtils.clamp(w * 2 - 0.6, 0, 1));
+      });
+      for (const [x, y, size] of [[-5, 25, 1.5], [1.4, 26.1, 2], [6.4, 24.6, 1.2]]) G.TREES.pine(p, new THREE.Vector3(x, y, 0), size, rand);
+      for (const [x, y] of [[-8.4, 22.6], [-2, 26], [4.2, 25.6], [9, 22]]) G.TREES.bush(p, new THREE.Vector3(x, y, 0.8), 0.8, rand, G.LEAVES.warm);
       t.group.add(this.mesh(p.build(), this.stone));
       this.marks.arch = t;
       const feel = feeler(T.archGeometry(1.7));
@@ -168,14 +184,26 @@ export class Sea {
     }
     // somebody's house, somebody's kite
     {
-      const t = this.place(-88, -30, { lift: 18, solids: [[0, 0, 11.5]] });
+      const t = this.place(-88, -30, { lift: 18, solids: [[0, 0, 11.6]] });
       const p = new T.Pile();
-      const tops = T.addRock(p, { r: 11, h: 3.4, depth: 10, seed: 0.77, dome: 5 });
-      T.addHouse(p, 3.1);
-      T.plant(p, tops, 5, () => 1 + rand() * 0.6, rand, () => rand() > 0.75, (a) => Math.hypot(a.x, a.z) > 6 && a.z < 5);
-      for (let k = 0; k < 90; k++) T.addReeds(p, tops[Math.floor(rand() * tops.length)], rand);
-      t.group.add(this.mesh(p.build(), this.stone));
-      t.group.add(this.drift(16, () => [1.3, 8.7, -0.6], P.driftMaterial({ color: "#fff4e6", rise: true, size: 0.9, height: 8 })));
+      const isle = G.meadow({ R: 11.4, h: 3.1, face: -2.4, flat: 4.6, seed: 77, land: "rose", wild: 0.17, roll: 0.8 });
+      const trod = (x, z) => Math.abs(x - Math.sin(z * 0.7) * 0.5);
+      const tops = G.lay(p, isle, { rings: 42, spokes: 128, path: (v) => (v.z > 1.4 ? THREE.MathUtils.smoothstep(1.05 - trod(v.x, v.z), 0, 0.4) * 0.9 : 0) });
+      this.chart(t, isle, (x, y, z) => y < 8 && Math.abs(x) < 3.4 && Math.abs(z) < 3);
+      T.addHouse(p, 3.1, rand);
+      T.addYard(p, isle.height, rand);
+      const clear = (x, z) => Math.hypot(x + 4.9, z + 4.9) > 2.9 && (z < 1.4 || trod(x, z) > 1.5) && !(Math.abs(x) < 3.2 && Math.abs(z) < 2.6);
+      const garden = (kind, count, size, leaves) => G.plant(p, tops, { kind, count, size, rand, leaves, wide: isle.R, ok: (a) => clear(a.x, a.z) && Math.hypot(a.x, a.z) > 5 && a.z < 5.4 });
+      // tall things stand behind and beside it, so the front is open to the water
+      for (const [kind, x, z, size, leaves] of [["oak", -7.2, 1.2, 1.5], ["oak", 5.6, -4.6, 1.75], ["oak", 7.4, 1.4, 1.15, G.LEAVES.warm], ["cypress", 1.2, -6.6, 1.5], ["cypress", 3, -7.2, 1.25], ["cypress", -1, -7.4, 1.15]]) {
+        G.TREES[kind](p, new THREE.Vector3(x, isle.height(x, z), z), size, rand, leaves);
+        (p.planted ||= []).push({ x, z, s: size });
+      }
+      garden("bush", 8, () => 0.55 + rand() * 0.3);
+      G.shadow(p, tops, [...p.planted, { x: 0, z: 0.6, s: 3.2 }]);
+      G.sward(p, isle, { count: 150, rand, ok: clear });
+      t.group.add(this.mesh(p.build(), this.stone), this.fireflies(20, isle, rand));
+      t.group.add(this.drift(40, () => [1.2, 9.1, -0.7], P.driftMaterial({ color: "#fff4e6", rise: true, size: 0.62, height: 9 })));
       this.marks.house = t;
       const feel = feeler(tops.ground);
       const mat = new THREE.Vector3(-0.75, feel.y(-0.75, 3.1), 3.1);
@@ -209,9 +237,13 @@ export class Sea {
     }
     // the lighthouse, waiting for someone to come near
     {
-      const t = this.place(96, -128, { lift: 10, solids: [[0, 0, 7.6]] });
+      const t = this.place(96, -128, { lift: 10, solids: [[0, 0, 8]] });
       const p = new T.Pile();
-      const tops = T.addRock(p, { r: 7, h: 4, depth: 9, seed: 0.13, dome: 3 });
+      const isle = G.meadow({ R: 7.8, h: 3.5, face: 2.2, flat: 2.7, seed: 13, land: "slate", wild: 0.3, roll: 1.6 });
+      const tops = G.lay(p, isle, { rings: 34, spokes: 110 });
+      this.chart(t, isle, (x, y, z) => y < 19 && Math.hypot(x, z) < 3.4);
+      G.plant(p, tops, { kind: "bush", count: 5, size: () => 0.5 + rand() * 0.3, rand, ok: (a) => Math.hypot(a.x, a.z) > 3.4 && a.z < 2 });
+      G.sward(p, isle, { count: 46, rand, ok: (x, z) => Math.hypot(x, z) > 2.6 });
       const y = T.addLighthouse(p, 3.4);
       t.group.add(this.mesh(p.build(), this.stone));
       const lamp = this.glowSprite(13);
@@ -317,40 +349,8 @@ export class Sea {
       this.marks.door = t;
     }
 
-    // and everything in between
-    const taken = this.things.map((t) => [t.x, t.z, 34]);
-    taken.push([0, 0, 40], [0, -40, 26], [2, -120, 34]);
-    let made = 0;
-    for (let tries = 0; tries < 900 && made < 30; tries++) {
-      const x = (rand() - 0.5) * L;
-      const z = (rand() - 0.5) * L;
-      const tall = rand() > 0.38;
-      const R = tall ? 24 : 17;
-      if (taken.some(([a, b, r]) => Math.hypot(wrap(a - x), wrap(b - z)) < r + R)) continue;
-      taken.push([x, z, R]);
-      made++;
-      const p = new T.Pile();
-      const solids = [];
-      let flat = null;
-      const n = tall ? 1 + Math.floor(rand() * 4) : 1;
-      for (let k = 0; k < n; k++) {
-        const a = rand() * 6.28;
-        const d = k ? 7 + rand() * 8 : 0;
-        const r = tall ? (k ? 3 + rand() * 4 : 6 + rand() * 5) : 6 + rand() * 8;
-        const h = tall ? (k ? 7 + rand() * 20 : 24 + rand() * 32) : 1.8 + rand() * 2.6;
-        const at = [Math.cos(a) * d, 0, Math.sin(a) * d];
-        const tops = T.addRock(p, { r, h, depth: tall ? 9 + r : r * 0.8, seed: rand(), dome: tall ? 7 + rand() * 5 : 4, crag: tall ? 1 : 0 }, at);
-        solids.push([at[0], at[2], r * 1.12]);
-        if (!tops.length) continue;
-        const trees = tall ? 6 + Math.floor(rand() * 6) : 1 + Math.floor(rand() * 5);
-        T.plant(p, tops, trees, () => (tall ? 1.1 + rand() : 0.9 + rand() * 1.3), rand, () => rand() > 0.82);
-        if (!tall) flat = { tops, r };
-        if (!tall) for (let q = 0; q < 60; q++) T.addReeds(p, tops[Math.floor(rand() * tops.length)], rand);
-      }
-      const t = this.place(x, z, { lift: 9 + rand() * 34, solids });
-      t.group.add(this.mesh(p.build(), this.stone));
-      if (flat) this.anywhere(t, flat, p.planted || [], made);
-    }
+    // and everything in between: see chart.js
+    for (const spec of WORLD) this.settle(spec, rand);
 
     // letters
     this.sealed = T.bottleGeometry();
@@ -368,17 +368,181 @@ export class Sea {
     });
   }
 
-  /** Small islands with nothing on them but trees: the cat finds a clear patch. */
-  anywhere(t, { tops, r }, trees, n) {
+  /** Remember the lie of an island. `block` marks anything tall on it that the camera should stay out of. */
+  chart(thing, { height, coast, R, long = 1 }, block) {
+    this.terrain.push({ thing, height, coast, block, reach: R * long * 1.45 });
+  }
+
+  settle({ kind, at: [x, z], lift, mist = 0, pillars, ...spec }, rand) {
+    const p = new T.Pile();
+    const solids = [];
+    const extra = [];
+    const stacks = [];
+    let mat = this.stone;
+    let isle;
+    let tops;
+    const grow = (what, count, size, more) => G.plant(p, tops, { kind: what, count, size, rand, wide: spec.R, ...more });
+    if (kind === "needles") {
+      mat = this.fluted;
+      for (const [dx, dz, r, h, dome = 0, lean = 0] of pillars) {
+        const crown = G.pillar(p, { r, h, dome, lean, seed: rand(), land: spec.land }, [dx, 0, dz]);
+        solids.push([dx, dz, r * (dome ? 1.22 : 1.5)]);
+        stacks.push({ dx, dz, reach: r * 1.7, height: (a, b) => (Math.hypot(a, b) < r * 1.35 ? h + 2 : -9), coast: (a, b) => r * (dome ? 1.15 : 1.35) - Math.hypot(a, b) });
+        G.plant(p, crown, { kind: "pine", count: dome ? 7 : 4, size: () => 1 + rand() * 0.8, rand, room: 0.9 });
+        G.plant(p, crown, { kind: "bush", count: dome ? 14 : 5, size: () => 0.8 + rand() * 0.7, rand, room: 0.7, leaves: rand() > 0.7 ? G.LEAVES.warm : G.LEAVES.green });
+      }
+    } else {
+      isle = G[kind]({ ...spec, rand });
+      const grand = kind === "mountain";
+      tops = G.lay(p, isle, grand ? { rings: 64, spokes: 176 } : kind === "meadow" ? { rings: 30, spokes: 88 } : { rings: 46, spokes: 132 });
+      const { R, long = 1, turn = 0, humps } = isle;
+      // one circle for a round island, a row of them for a long one
+      if (humps) solids.push(...humps.map((q) => [q.x, q.z, q.r * 1.05]));
+      else
+        for (let k = 0, n = Math.max(1, Math.ceil((long - 1) * 3) + (long > 1 ? 1 : 0)); k < n; k++) {
+          const u = n > 1 ? (k / (n - 1)) * 2 - 1 : 0;
+          const d = u * R * (long - 1);
+          solids.push([Math.cos(turn) * d, Math.sin(turn) * d, R * (n > 1 ? 1 - 0.12 * Math.abs(u) : 1.03)]);
+        }
+      if (grand) grow("fir", 190, () => 0.9 + rand() * 0.9, { room: 0.62, ok: (a) => a.y < spec.H * 0.4 + rand() * 6 });
+      if (kind === "slab") {
+        grow("oak", 5, () => 1.2 + rand() * 0.7, { ok: (a) => a.y < spec.h * 0.55 });
+        grow("bush", 14, () => 0.6 + rand() * 0.5);
+        for (let k = 0; k < 6; k++) {
+          const q = tops[Math.floor(rand() * tops.length)];
+          if (Math.hypot(q.x, q.z) < R) G.sheep(p, q, rand() * 6.28, 1.1);
+        }
+      }
+      if (kind === "downs" && R > 6) {
+        grow("cypress", 9, () => 1.7 + rand() * 0.8);
+        grow("oak", 6, () => 1.3 + rand() * 0.8, { leaves: () => (rand() > 0.6 ? G.LEAVES.warm : G.LEAVES.green) });
+        grow("bush", 12, () => 0.6 + rand() * 0.5);
+      }
+      if (kind === "plateau") {
+        const dry = (a) => a.y > spec.h * 0.6 && Math.abs(Math.sin(Math.atan2(a.z, a.x) - spec.stream)) * Math.hypot(a.x, a.z) > 3;
+        grow("oak", 20, () => 1.5 + rand() * 1.1, { ok: dry, room: 0.85 });
+        grow("pine", 9, () => 1.5 + rand() * 0.8, { ok: dry });
+        grow("bush", 26, () => 0.9 + rand() * 0.6, { ok: dry, room: 0.8 });
+        const falls = G.fallsGeometry(isle, 2.3);
+        extra.push(this.mesh(falls, P.fallsMaterial()));
+        extra.push(this.drift(34, () => [falls.foot.x + (rand() - 0.5) * 5, 0, falls.foot.z + (rand() - 0.5) * 5], P.driftMaterial({ color: "#ffffff", rise: true, size: 1.5, height: 5 })));
+        this.foot = falls.foot;
+      }
+      if (kind === "meadow") {
+        if (spec.lone) G.TREES.pine(p, new THREE.Vector3(0, isle.height(0, 0), 0), spec.lone, rand);
+        else {
+          grow("oak", spec.trees ?? 3, () => 1.2 + rand() * 0.7, { leaves: spec.warm ? G.LEAVES.warm : G.LEAVES.green });
+          grow("cypress", spec.tall ?? 0, () => 1.6 + rand() * 0.6);
+          grow("bush", 6, () => 0.5 + rand() * 0.4);
+        }
+        if (spec.lone) (p.planted ||= []).push({ x: 0, z: 0, s: spec.lone });
+      }
+      if (p.planted) G.shadow(p, tops, p.planted);
+      if (kind !== "skerries") G.sward(p, isle, { count: grand ? 60 : Math.round(R * 11), rand });
+      if (kind === "meadow" || kind === "downs") extra.push(this.fireflies(Math.round(R * 1.6), isle, rand));
+    }
+    const t = this.place(x, z, { lift, solids });
+    this.terrain.push(...stacks.map((q) => ({ thing: t, ...q })));
+    if (isle) this.chart(t, isle);
+    t.group.add(this.mesh(p.build(), mat), ...extra);
+    if (mist) t.group.add(this.veil(mist, spec.R ?? 16, rand));
+    if (kind === "plateau") this.falls = t;
+    else if (isle && kind !== "skerries") this.anywhere(t, isle, tops, p.planted || [], (this.wild = (this.wild ?? 0) + 1));
+  }
+
+  /** Mist that hangs about an island, `n` banks of it. */
+  veil(n, R, rand) {
+    const pos = [];
+    const corner = [];
+    const card = [];
+    const idx = [];
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 6.28 + rand();
+      const low = k % 2;
+      const c = [Math.cos(a) * R * 0.5, low ? 2.5 : 9 + rand() * R * 0.45, Math.sin(a) * R * 0.5];
+      const size = [R * (0.8 + rand() * 0.7), low ? 3.6 : 3 + rand() * 4, R * 0.75, rand()];
+      for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        pos.push(...c);
+        corner.push(i, j);
+        card.push(...size);
+      }
+      idx.push(k * 4, k * 4 + 1, k * 4 + 2, k * 4, k * 4 + 2, k * 4 + 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("corner", new THREE.Float32BufferAttribute(corner, 2));
+    g.setAttribute("card", new THREE.Float32BufferAttribute(card, 4));
+    g.setIndex(idx);
+    const m = this.mesh(g, this.mist);
+    m.frustumCulled = false;
+    m.renderOrder = 3;
+    return m;
+  }
+
+  fireflies(n, isle, rand) {
+    this.glimmer ||= P.fireflyMaterial();
+    return this.drift(n, () => {
+      const a = rand() * 6.28;
+      const r = Math.sqrt(rand()) * isle.R * 0.85;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      return [x, Math.max(0.8, isle.height(x, z)) + 0.7 + rand() * 1.6, z];
+    }, this.glimmer);
+  }
+
+  /** One map of the whole sea, for the water: 1 at the shore, fading to 0 where it's deep. */
+  chartShallows() {
+    const N = 512;
+    const data = new Uint8Array(N * N);
+    const cell = L / N;
+    const stain = (x, z, reach, coast) => {
+      const n = Math.ceil((reach + 9) / cell);
+      const ci = Math.round(x / cell);
+      const cj = Math.round(z / cell);
+      for (let j = -n; j <= n; j++)
+        for (let i = -n; i <= n; i++) {
+          const c = coast((ci + i) * cell - x, (cj + j) * cell - z);
+          const v = c >= 0 ? 255 : 255 * Math.exp(c / 3.1);
+          const at = (((cj + j) % N) + N) % N * N + ((((ci + i) % N) + N) % N);
+          if (v > data[at]) data[at] = v;
+        }
+    };
+    const known = new Set();
+    for (const q of this.terrain) {
+      known.add(q.thing);
+      stain(q.thing.x + (q.dx ?? 0), q.thing.z + (q.dz ?? 0), q.reach, q.coast);
+    }
+    for (const s of this.solids) if (!known.has(s.thing)) stain(s.thing.x + s.dx, s.thing.z + s.dz, s.r, (x, z) => (s.r - Math.hypot(x, z)) * 1.6);
+    const map = new THREE.DataTexture(data, N, N, THREE.RedFormat);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.minFilter = map.magFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+    P.U.uShore.value = map;
+  }
+
+  /** Anywhere the cat can get ashore, it will find a clear patch and make something of it. */
+  anywhere(t, { R, long = 1 }, tops, trees, n) {
     const feel = feeler(tops.ground);
-    const clear = (v) => Math.min(9, ...trees.map((q) => Math.hypot(q.x - v.x, q.z - v.z) - q.s));
-    const spot = tops
-      .filter((v) => Math.hypot(v.x, v.z) < r * 0.55)
-      .sort((a, b) => clear(b) - clear(a))[0];
-    if (!spot) return;
+    const open = tops.filter((_, k) => k % Math.ceil(tops.length / 260) === 0).map((v) => ({ v, room: Math.min(5, ...trees.map((q) => Math.hypot(q.x - v.x, q.z - v.z) - q.s)) }));
+    if (!open.length) return;
     const tail = n % 3 === 0;
     t.shore = {
-      route: (boat) => [...stroll(feel, boat, spot, { trees })],
+      route: (boat) => {
+        // somewhere a short walk from where we've come alongside
+        // and still in view from behind the boat
+        const out = 1 + 11 / Math.max(4, Math.hypot(boat.x, boat.z));
+        const hidden = (v) => [1, 2, 3, 4, 5, 6].some((k) => {
+          const u = k / 7;
+          return feel.y(boat.x * out * (1 - u) + v.x * u, boat.z * out * (1 - u) + v.z * u) > 5.5 * (1 - u) + (v.y + 1) * u;
+        });
+        const score = ({ v, room }) => room - Math.abs(Math.hypot(v.x - boat.x, v.z - boat.z) - 8) * 0.7 - v.y * 0.3 - (hidden(v) ? 7 : 0);
+        const { v } = open.reduce((a, b) => {
+          b.score = score(b);
+          return b.score > a.score ? b : a;
+        }, { score: -1e9 });
+        const path = stroll(feel, boat, v, { trees, reach: R * long * 1.4 });
+        return path[0].p.y < 4.2 && path.every((q, k) => !k || Math.abs(q.p.y - path[k - 1].p.y) < 2.4) ? path : null;
+      },
       arrive: (cat) => (cat.pose = tail ? null : n % 3 === 1 ? "nap" : null),
       stay: (cat, dt) => {
         // some have a nap, some admire the view, some chase their own tail
@@ -493,14 +657,36 @@ export class Sea {
       this.off.push(() => t.removeEventListener(e, f, o));
     };
     const at = (e) => [(e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2];
+    // two fingers, or the wheel, draw the view in and out
+    const fingers = new Map();
+    const spread = () => {
+      const [a, b] = [...fingers.values()];
+      return Math.hypot(a[0] - b[0], a[1] - b[1]);
+    };
+    add(el, "wheel", (e) => {
+      e.preventDefault();
+      const step = e.deltaY * (e.deltaMode ? 16 : 1) * (e.ctrlKey ? 6 : 1);
+      this.zoomBy(Math.exp(THREE.MathUtils.clamp(step, -120, 120) * 0.0016));
+    }, { passive: false });
     add(el, "pointerdown", (e) => {
       if (e.button) return;
       el.setPointerCapture(e.pointerId);
+      fingers.set(e.pointerId, [e.clientX, e.clientY]);
+      if (fingers.size > 1) {
+        this.pointer = null;
+        return;
+      }
       const [x, y] = at(e);
       this.pointer = { x, y, t: performance.now(), sx: e.clientX, sy: e.clientY, sky: !this.away && this.overOrb(x, y), moved: false, h0: this.hour, x0: x, ashore: this.cat.ashore || this.away };
     });
     add(el, "pointermove", (e) => {
       const [x, y] = at(e);
+      if (fingers.size === 2 && fingers.has(e.pointerId)) {
+        const old = spread();
+        fingers.set(e.pointerId, [e.clientX, e.clientY]);
+        this.zoomBy(old / Math.max(20, spread()));
+        return;
+      }
       if (!this.pointer) {
         el.style.cursor = this.overOrb(x, y) ? "grab" : "";
         return;
@@ -526,14 +712,18 @@ export class Sea {
         this.setHour(p.h0 - (x - p.x0) * 0.42);
       }
     });
-    const up = () => {
+    const up = (e) => {
+      fingers.delete(e.pointerId);
       const p = this.pointer;
       this.pointer = null;
       el.style.cursor = "";
       if (p && !p.sky && !p.moved && performance.now() - p.t < 260) this.tap(p.x, p.y);
     };
     add(el, "pointerup", up);
-    add(el, "pointercancel", () => (this.pointer = null));
+    add(el, "pointercancel", (e) => {
+      fingers.delete(e.pointerId);
+      this.pointer = null;
+    });
     add(window, "keydown", (e) => {
       if (e.target.closest?.("input, a, button, dialog") || e.metaKey || e.ctrlKey) return;
       this.keys.add(e.code);
@@ -546,6 +736,13 @@ export class Sea {
       this.pointer = null;
     });
     add(window, "resize", () => this.resize());
+  }
+
+  /** Above 1 stands further back. It stays where it's put. */
+  zoomBy(k) {
+    if (this.paused) return;
+    this.zoom = THREE.MathUtils.clamp(this.zoom * k, 0.62, 5);
+    if (!this.memory.zoomed && this.zoom > 1.2) this.remember({ zoomed: true });
   }
 
   overOrb(x, y) {
@@ -850,6 +1047,7 @@ export class Sea {
     this.water.position.set(this.x, 0, this.z);
 
     this.floating = damp(this.floating || 0, this.afloat, 0.38, dt);
+    P.U.uAloft.value = this.floating;
     for (const o of this.things) {
       const x = this.x + wrap(o.x - this.x);
       const z = this.z + wrap(o.z - this.z);
@@ -872,7 +1070,7 @@ export class Sea {
       }
       b.m.position.y = 0.35 + Math.sin(t * 1.4 + ph) * 0.16;
       b.m.rotation.set(0.35 + Math.sin(t * 1.1 + ph) * 0.12, t * 0.12 + ph, 0.3 + Math.sin(t * 0.9 + ph) * 0.14);
-      b.h.material.opacity = b.read ? 0 : 0.18 + night * 0.42 + Math.sin(t * 2) * 0.06;
+      b.h.material.opacity = b.read ? 0 : (0.18 + night * 0.42 + Math.sin(t * 2) * 0.06) * this.seen(b.m);
       if (Math.random() < dt * 0.35) this.drop(b.t.group.position.x, b.t.group.position.z, 0.5);
     }
 
@@ -882,6 +1080,12 @@ export class Sea {
       if (d < 5.5 && !s.near) this.ring(s);
       s.near = d < 5.5;
       s.mat.uniforms.uLit.value *= Math.exp(-dt * 1.3);
+    }
+
+    // where the falls come down
+    if (this.foot && this.floating < 0.2 && Math.random() < dt * 5) {
+      const f = this.falls.group.position;
+      this.drop(f.x + this.foot.x + (Math.random() - 0.5) * 3, f.z + this.foot.z + (Math.random() - 0.5) * 3, 0.7);
     }
 
     // the swing hangs still while the cat lines up its jump, then builds slowly
@@ -916,8 +1120,9 @@ export class Sea {
     li.one = damp(li.one ?? 0, letter ? 1 : 0, 2, dt);
     li.beam.children[0].scale.setScalar(Math.max(0.001, 1 - li.one));
     li.beam.rotation.z = -0.16 * li.one;
-    li.m.uniforms.a.value = li.on * (0.18 + night * 0.95) * (1 - 0.55 * this.cat.gaze * li.one);
-    li.lamp.material.opacity = li.on * (0.45 + night * 0.4);
+    const far = this.seen(li.t.group);
+    li.m.uniforms.a.value = li.on * (0.18 + night * 0.95) * (1 - 0.55 * this.cat.gaze * li.one) * far;
+    li.lamp.material.opacity = li.on * (0.45 + night * 0.4) * far;
 
     // through the door
     const D = this.door;
@@ -1040,24 +1245,65 @@ export class Sea {
     this.turned = damp(this.turned ?? 0, look.yaw, 9, dt);
     this.high = damp(this.high ?? 0, g > 0.01 ? (Math.max(0, w.y - 2) * 0.6 + (cat.thing?.shore.above ?? 0) * 0.6) * g : 0, 1.3, dt);
     this.raised = damp(this.raised ?? 0, look.up, 9, dt);
-    const back = 12.2 + this.speed * 0.13;
+    if (this.keys.has("Minus")) this.zoomBy(Math.exp(dt * 1.2));
+    if (this.keys.has("Equal")) this.zoomBy(Math.exp(-dt * 1.2));
+    this.zoomed = damp(this.zoomed, this.zoom, 5, dt);
+    // stand back a little, unasked, to take in somewhere new
+    const z = this.zoomed * (1 + 0.3 * g * THREE.MathUtils.smoothstep(2.2, this.zoomed, 3));
     const sx = Math.sin(this.camYaw + this.turned);
     const cx = Math.cos(this.camYaw + this.turned);
     const sway = this.calm ? 0 : Math.sin(this.time * 0.35) * 0.22;
     const lift = this.floating * 0.4;
-    this.camera.position.set(this.x + sx * back + cx * sway, 4.1 + sway * 0.5 - lift + this.high + this.raised, this.z + cx * back - sx * sway);
+    const rise = (z < 1 ? 4.1 - (1 - z) * 3.4 : 4.1 + (z - 1) * 4.7) + this.high + this.raised;
+    let back = (12.2 + this.speed * 0.13) * z;
+    // come in closer rather than stand inside a hill, or behind one
+    this.pull = damp(this.pull ?? 1, this.sight(sx * back, rise, cx * back), 2.6, dt);
+    back *= this.pull;
+    const tall = Math.max(2.2 + (rise - 2.2) * this.pull, this.terrainAt(this.x + sx * back, this.z + cx * back) + 1.6);
+    this.stand = damp(this.stand ?? tall, tall, 6, dt);
+    this.camera.position.set(this.x + sx * back + cx * sway, this.stand + sway * 0.5 - lift, this.z + cx * back - sx * sway);
+    // drawn back, the air stays as clear around the boat as it was close to
+    P.U.uBack.value = this.finale ? 0 : Math.max(0, back - 14) * 0.85;
     goal.set(this.x - sx * 14, 3.9 + this.floating * 1.9, this.z - cx * 14);
     this.eye ||= w.clone();
     this.eye.set(damp(this.eye.x, w.x, 5, dt), damp(this.eye.y, w.y, 5, dt), damp(this.eye.z, w.z, 5, dt));
     // look further towards the cat the higher it has climbed, and while looking around
     goal.lerp(this.eye, g * (0.5 + 0.35 * Math.min(1, Math.abs(this.turned) + Math.abs(this.raised) * 0.12 + Math.max(0, this.eye.y - 4) * 0.09)));
     this.camera.lookAt(goal);
-    const fov = this.fov * (1 - 0.08 * g);
-    if (Math.abs(fov - this.camera.fov) > 0.01) {
-      this.camera.fov = fov;
-      this.camera.updateProjectionMatrix();
-    }
     this.camera.updateMatrixWorld();
+  }
+
+  /** The height of the land at a point in the sea. */
+  terrainAt(x, z) {
+    let top = -9;
+    for (const q of this.terrain) {
+      const dx = wrap(x - q.thing.x - (q.dx ?? 0));
+      const dz = wrap(z - q.thing.z - (q.dz ?? 0));
+      if (Math.abs(dx) < q.reach && Math.abs(dz) < q.reach) top = Math.max(top, q.height(dx, dz) + q.thing.group.position.y);
+    }
+    return top;
+  }
+
+  /** How much of the way back from the boat to the camera is clear, from 0.3 to 1. */
+  sight(bx, by, bz) {
+    const back = Math.hypot(bx, bz);
+    const near_ = this.terrain.filter((q) => Math.hypot(wrap(this.x - q.thing.x - (q.dx ?? 0)), wrap(this.z - q.thing.z - (q.dz ?? 0))) < q.reach * 1.5 + back);
+    for (let k = 3; k <= 16; k++) {
+      const u = k / 16;
+      const y = 2.2 + (by - 2.2) * u;
+      for (const q of near_) {
+        const x = wrap(this.x + bx * u - q.thing.x - (q.dx ?? 0));
+        const z = wrap(this.z + bz * u - q.thing.z - (q.dz ?? 0));
+        const h = y - q.thing.group.position.y;
+        if (Math.hypot(x, z) < q.reach * 1.5 && (q.height(x, z) > h - 0.7 || q.block?.(x, h, z))) return Math.max(0.3, u - 0.09);
+      }
+    }
+    return 1;
+  }
+
+  /** Lights have no shape to dissolve, so they go out before the rim of the world. */
+  seen(o) {
+    return 1 - THREE.MathUtils.smoothstep(o.getWorldPosition(tmp).distanceTo(this.camera.position), 200, 258);
   }
 
   dispose() {
