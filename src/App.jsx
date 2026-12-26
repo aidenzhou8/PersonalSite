@@ -5,7 +5,7 @@ import "./sea.css";
 
 const HOUR_NAMES = ["midnight", "dawn", "noon", "dusk"];
 
-function Letter({ letter, onOpen, onClose, onAgain }) {
+function Letter({ letter, onOpen, onClose, onAgain, onEnding }) {
   const ref = useRef(null);
   useEffect(() => {
     if (!ref.current.open) ref.current.showModal();
@@ -25,6 +25,11 @@ function Letter({ letter, onOpen, onClose, onAgain }) {
               </button>
             ))}
           </nav>
+          {onEnding ? (
+            <button type="button" onClick={onEnding}>
+              See the ending again
+            </button>
+          ) : null}
           {onAgain ? (
             <button type="button" onClick={onAgain}>
               Seal the letters again
@@ -47,6 +52,7 @@ export default function App() {
   const [sound, setSound] = useState(false);
   const [sailed, setSailed] = useState(false);
   const [whisper, setWhisper] = useState("");
+  const [ending, setEnding] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -72,6 +78,11 @@ export default function App() {
           s.remember({ ashore: true });
         },
         door: () => setWhisper(""),
+        say,
+        ending: (on) => {
+          setEnding(on);
+          if (on) setSailed(true);
+        },
         // written straight to the DOM: this runs every frame
         hour: (h) => {
           const el = dial.current;
@@ -84,6 +95,7 @@ export default function App() {
       if (import.meta.env.DEV) window.sea = s;
       const kind = new URLSearchParams(location.search).get("weather");
       if (kind) s.brew(kind, 1e6);
+      if (new URLSearchParams(location.search).has("ending")) s.end(Object.keys(s.marks)); // a preview, with everything lit
     } catch (err) {
       console.error(err);
       setFailed(true);
@@ -131,12 +143,18 @@ export default function App() {
       <p className={whisper ? "whisper" : "whisper away"} role="status">
         {whisper}
       </p>
-      <div className="edge">
+      <div className={ending ? "edge quiet" : "edge"}>
         <button type="button" onClick={() => setOpen("hello")}>
           Letters
         </button>
+        {ending ? (
+          <button type="button" onClick={() => sea.current?.finale?.skip()}>
+            Back to sea
+          </button>
+        ) : null}
         <input
           ref={dial}
+          hidden={ending}
           type="range"
           min="0"
           max="0.999"
@@ -156,8 +174,16 @@ export default function App() {
       {letter ? (
         <Letter
           letter={letter} onOpen={setOpen} onClose={() => setOpen(null)}
+          onEnding={
+            sea.current?.memory.finished && !ending
+              ? () => {
+                  setOpen(null);
+                  sea.current.end();
+                }
+              : null
+          }
           onAgain={
-            sea.current?.memory.finished
+            sea.current?.memory.finished && !ending
               ? () => {
                   sea.current.startOver();
                   setOpen(null);

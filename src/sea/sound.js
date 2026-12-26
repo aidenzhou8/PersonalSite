@@ -153,6 +153,12 @@ export class Sound {
     }
   }
 
+  /** One low held note and its fifth, for when everything else has stopped. */
+  hush() {
+    this.slide(98, 98.5, 7, 0.06);
+    this.slide(147, 147.4, 6.5, 0.022);
+  }
+
   horn() {
     this.slide(98, 100, 3.2, 0.09, "triangle");
     this.slide(147, 148, 3, 0.03);

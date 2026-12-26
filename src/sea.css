@@ -98,6 +98,19 @@
   outline: none;
 }
 
+.edge {
+  transition: opacity 1.6s ease;
+}
+.edge.quiet {
+  opacity: 0.45;
+}
+.edge.quiet:hover,
+.edge.quiet:focus-within {
+  opacity: 1;
+}
+.edge input[hidden] {
+  display: none;
+}
 .edge input {
   appearance: none;
   -webkit-appearance: none;

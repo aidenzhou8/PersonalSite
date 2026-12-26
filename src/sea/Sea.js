@@ -5,6 +5,7 @@ import * as T from "./things";
 import { Sound } from "./sound";
 import { Cat, feeler, stroll } from "./cat";
 import { Rig } from "./rig";
+import { Finale, Stars } from "./finale";
 import { keep, recall } from "./memory";
 
 // The sea is a torus: sail far enough in any direction and you come home.
@@ -78,6 +79,7 @@ export class Sea {
     this.makeLand();
     this.makeBoat();
     this.makeCreatures();
+    this.stars = new Stars(this);
     this.rain = this.mesh(T.rainGeometry(), P.rainMaterial());
     this.rain.frustumCulled = false;
     this.rain.visible = false;
@@ -409,7 +411,6 @@ export class Sea {
       b.m.geometry = this.sealed;
       [b.t.x, b.t.z] = b.home;
     }
-    this.festival = undefined;
     this.remember({ read: [], finished: false });
   }
 
@@ -496,7 +497,7 @@ export class Sea {
       if (e.button) return;
       el.setPointerCapture(e.pointerId);
       const [x, y] = at(e);
-      this.pointer = { x, y, t: performance.now(), sx: e.clientX, sy: e.clientY, sky: this.overOrb(x, y), moved: false, h0: this.hour, x0: x, ashore: this.cat.ashore };
+      this.pointer = { x, y, t: performance.now(), sx: e.clientX, sy: e.clientY, sky: !this.away && this.overOrb(x, y), moved: false, h0: this.hour, x0: x, ashore: this.cat.ashore || this.away };
     });
     add(el, "pointermove", (e) => {
       const [x, y] = at(e);
@@ -513,8 +514,9 @@ export class Sea {
       // with the cat ashore, a drag looks around
       if (p.ashore && p.moved && !p.sky) {
         el.style.cursor = "grabbing";
-        this.look.yaw -= mx * 1.5 * Math.min(1, this.camera.aspect);
-        this.look.up = THREE.MathUtils.clamp(this.look.up - my * 9, -2.4, 12);
+        const look = this.away ? this.finale.look : this.look;
+        look.yaw -= mx * 1.5 * Math.min(1, this.camera.aspect);
+        look.up = THREE.MathUtils.clamp(look.up - my * 9, this.away ? -14 : -2.4, 12);
         if (!this.memory.looked) this.remember({ looked: true });
       }
       // the sun crosses from right to left as the day goes on
@@ -570,6 +572,7 @@ export class Sea {
       this.sound.meow();
       return;
     }
+    if (this.away) return;
     for (const b of this.bottles) if (close(b.m, 2.2)) return this.open(b);
     for (const s of this.stones) if (hit(s.m)) return this.ring(s);
     if (hit(this.light.t.group.children[0])) return this.kindle();
@@ -616,15 +619,20 @@ export class Sea {
     this.on.letter?.(b.id);
   }
 
+  /** True while the ending has hold of the boat. */
+  get away() {
+    return Boolean(this.finale?.busy);
+  }
+
+  end(heard) {
+    if (!this.finale) this.finale = new Finale(this, heard);
+  }
+
   pause(v) {
+    const was = this.paused;
     this.paused = v;
-    // the last letter closed: night comes, and lanterns with it
-    if (!v && !this.memory.finished && this.festival === undefined && this.bottles.every((b) => b.read)) {
-      this.festival = 24;
-      this.remember({ finished: true });
-      this.hourGoal = P.U.uNight.value > 0.9 ? null : 1;
-      this.sound.chord([0, 4, 7, 9, 12, 14], 0.12, 0.25);
-    }
+    // the last letter closed: see finale.js
+    if (was && !v && !this.memory.finished && this.bottles.every((b) => b.read)) this.end();
     this.pointer = null;
     this.keys.clear();
   }
@@ -686,35 +694,40 @@ export class Sea {
 
     if (this.hourGoal !== null) {
       const left = this.hourGoal - this.hour;
-      this.hour += Math.min(left, dt * 0.13);
+      this.hour += Math.min(left, dt * (this.hourRate ?? 0.13));
       if (left < 0.001) {
         this.setHour(this.hour);
         this.hourGoal = null;
       }
-    } else if (!this.pointer?.sky && !this.paused) this.setHour(this.hour + dt / 900);
+    } else if (!this.pointer?.sky && !this.paused && !this.away) this.setHour(this.hour + dt / 900);
     P.setHour(this.hour);
     const night = P.U.uNight.value;
     this.on.hour?.(((this.hour % 1) + 1) % 1);
 
+    if (!this.paused) this.finale?.update(dt);
     this.sail(dt);
     this.moveWorld(dt, night);
     this.moveCreatures(dt, night);
     this.cat.update(dt, this.going);
     this.moveCamera(dt);
+    this.finale?.film(dt, goal);
+    this.stars.update(night);
     if (this.sound.on) this.sound.tick(time, this.speed, night, this.score(), this.wx.rain);
   }
 
   /** How loudly each landmark plays from here. Once visited, it never quite falls silent. */
   score() {
     const near = {};
+    if (this.away) this.sound.next = this.time + 6;
     for (const [id, t] of Object.entries(this.marks)) {
       const dx = wrap(t.x - this.x);
       const dz = wrap(t.z - this.z);
       const d = Math.hypot(dx, dz);
-      if (d < 26 && !this.memory.heard.includes(id)) this.remember({ heard: [...this.memory.heard, id] });
+      if (d < 26 && !this.away && !this.memory.heard.includes(id)) this.remember({ heard: [...this.memory.heard, id] });
       const level = THREE.MathUtils.smoothstep(120 - d, 0, 92);
       const pan = (dx * Math.cos(this.camYaw) - dz * Math.sin(this.camYaw)) / Math.max(d, 14);
-      near[id] = { level: Math.max(level, this.memory.heard.includes(id) ? 0.14 : 0), pan: pan * 0.7 };
+      const usual = Math.max(level, this.memory.heard.includes(id) ? 0.14 : 0);
+      near[id] = { level: this.away ? this.finale.level(id, usual) : usual, pan: pan * 0.7 };
     }
     return near;
   }
@@ -728,7 +741,8 @@ export class Sea {
   weather(dt) {
     const w = this.wx;
     const night = P.U.uNight.value;
-    if (this.time > w.until) {
+    if (this.finale) this.brew("clear", 60);
+    else if (this.time > w.until) {
       if (w.kind !== "clear") this.brew("clear", 70 + Math.random() * 90);
       else {
         const p = Math.random();
@@ -754,7 +768,7 @@ export class Sea {
     let go = 0;
     let turn = 0;
     const k = this.keys;
-    if (!this.paused) {
+    if (!this.paused && !this.away) {
       if (k.has("ArrowUp") || k.has("KeyW")) go = 1;
       if (k.has("ArrowDown") || k.has("KeyS")) go = -0.35;
       if (k.has("ArrowLeft") || k.has("KeyA")) turn = 1;
@@ -778,7 +792,8 @@ export class Sea {
     this.x -= Math.sin(this.heading) * this.speed * dt;
     this.z -= Math.cos(this.heading) * this.speed * dt;
 
-    if (this.afloat < 0.25)
+    const alt = this.finale?.alt ?? 0;
+    if (this.afloat < 0.25 && alt < 0.5)
       for (const s of this.solids) {
         const dx = wrap(this.x - s.thing.x - s.dx);
         const dz = wrap(this.z - s.thing.z - s.dz);
@@ -792,7 +807,7 @@ export class Sea {
       }
 
     this.wake = (this.wake || 0) + Math.abs(this.speed) * dt;
-    if (this.wake > 1.9) {
+    if (this.wake > 1.9 && alt < 0.5) {
       this.wake = 0;
       this.drop(this.x + Math.sin(this.heading) * 1.6, this.z + Math.cos(this.heading) * 1.6, 0.6);
     }
@@ -802,13 +817,13 @@ export class Sea {
     // a cat landing in a paper boat is felt
     this.dipV = (this.dipV ?? 0) + (-(this.dip ?? 0) * 60 - (this.dipV ?? 0) * 4.5) * dt;
     this.dip = (this.dip ?? 0) + this.dipV * dt;
-    b.position.set(this.x, 0.02 + Math.sin(t * 1.5) * 0.07 + this.dip, this.z);
-    b.rotation.set(-this.dip * 0.5 + Math.sin(t * 1.1) * 0.025 + this.speed * 0.006, this.heading, Math.sin(t * 1.3) * 0.045 + this.turn * 0.17);
+    b.position.set(this.x, 0.02 + Math.sin(t * 1.5) * 0.07 * (1 - P.U.uStill.value * 0.7) + this.dip + alt, this.z);
+    b.rotation.set(-this.dip * 0.5 + Math.sin(t * 1.1) * 0.025 + this.speed * 0.006 + (this.finale?.pitch ?? 0), this.heading, Math.sin(t * 1.3) * 0.045 + this.turn * 0.17 + (this.finale?.bank ?? 0));
 
     for (const q of this.bottles) {
       const d = Math.hypot(wrap(q.t.x - this.x), wrap(q.t.z - this.z));
       if (d > 14) q.armed = true;
-      if (d < 3.4 && q.armed && !q.read && !this.paused) this.open(q);
+      if (d < 3.4 && q.armed && !q.read && !this.paused && !this.away) this.open(q);
     }
     this.going = go !== 0;
     if (!this.memory.ashore && this.moved && !this.hinted && this.cat.shoreNear()) {
@@ -858,18 +873,6 @@ export class Sea {
       s.mat.uniforms.uLit.value *= Math.exp(-dt * 1.3);
     }
 
-    if (this.festival > 0 && night > 0.6) {
-      this.festival -= dt;
-      if (Math.random() < dt * 5) {
-        const a = this.camYaw + (Math.random() - 0.5) * 1.7;
-        const d = 14 + Math.random() * 75;
-        const at = { x: this.x - Math.sin(a) * d, z: this.z - Math.cos(a) * d };
-        this.lantern(at);
-        this.drop(at.x, at.z, 0.9);
-        if (Math.random() < 0.4) this.sound.pluck(Math.floor(Math.random() * 12), 0.05);
-      }
-    }
-
     // the swing hangs still while the cat lines up its jump, then builds slowly
     const riding = this.cat.g.parent === this.swing;
     const waiting = this.cat.state === "going" && this.cat.thing === this.marks.tree && !riding;
@@ -910,7 +913,7 @@ export class Sea {
     const dz = wrap(this.z - D.t.z);
     const dx = wrap(this.x - D.t.x);
     const side = Math.sign(dz);
-    if (D.side && side !== D.side && Math.abs(dx) < 3.5 && Math.abs(dz) < 6) {
+    if (!this.away && D.side && side !== D.side && Math.abs(dx) < 3.5 && Math.abs(dz) < 6) {
       this.afloat = this.afloat ? 0 : 1;
       this.hourGoal = this.hour + 0.5;
       this.sound.chord([-5, 0, 2, 4, 7, 9, 12], 0.12, 0.2);
@@ -943,13 +946,15 @@ export class Sea {
     this.pod.z = damp(this.pod.z, this.z + fz * 62, 0.16, dt);
     w.a += dt * 0.085;
     const aloft = THREE.MathUtils.smoothstep(night, 0.35, 0.9);
-    w.rise = damp(w.rise ?? -5, aloft ? 25 * aloft + Math.sin(t * 0.21) * 5 : -4.6 + Math.sin(t * 0.33) * 4.4, 0.3, dt);
-    const old = w.position.clone();
-    w.position.set(this.pod.x + Math.cos(w.a) * 46, w.rise, this.pod.z + Math.sin(w.a) * 30);
-    const v = w.position.clone().sub(old);
-    w.rotation.set(THREE.MathUtils.clamp((v.y / Math.max(dt, 0.001)) * 0.11, -0.5, 0.5), Math.atan2(Math.sin(w.a) * 46, -Math.cos(w.a) * 30), -0.12);
-    if (Math.abs(w.rise + 0.5) < 2.4 && Math.random() < dt * 2) this.drop(w.position.x, w.position.z, 1.8);
-    if (t > (this.song ?? 14)) {
+    if (!this.finale?.carry(w)) {
+      w.rise = this.finale ? damp(w.rise ?? -5, -20, 0.42, dt) : damp(w.rise ?? -5, aloft ? 25 * aloft + Math.sin(t * 0.21) * 5 : -4.6 + Math.sin(t * 0.33) * 4.4, 0.3, dt);
+      const old = w.position.clone();
+      w.position.set(this.pod.x + Math.cos(w.a) * 46, w.rise, this.pod.z + Math.sin(w.a) * 30);
+      const v = w.position.clone().sub(old);
+      w.rotation.set(THREE.MathUtils.clamp((v.y / Math.max(dt, 0.001)) * 0.11, -0.5, 0.5), Math.atan2(Math.sin(w.a) * 46, -Math.cos(w.a) * 30), -0.12);
+      if (Math.abs(w.rise + 0.5) < 2.4 && Math.random() < dt * 2) this.drop(w.position.x, w.position.z, 1.8);
+    }
+    if (t > (this.song ?? 14) && !this.away) {
       this.song = t + 22 + Math.random() * 20;
       this.sound.whale();
     }
@@ -960,7 +965,7 @@ export class Sea {
       const o = this.roost;
       if (o) {
         const q = t * 0.7 + b.k * 0.62;
-        goal.set(o.x + Math.cos(q) * (5 + (b.k % 4) * 1.6), o.y + 2.5 + Math.sin(q * 1.7 + b.k) * 2.4, o.z + Math.sin(q) * (5 + (b.k % 4) * 1.6));
+        goal.set(o.x + Math.cos(q) * (5 + (b.k % 4) * 1.6) * (o.wide ?? 1), o.y + 2.5 + Math.sin(q * 1.7 + b.k) * 2.4, o.z + Math.sin(q) * (5 + (b.k % 4) * 1.6) * (o.wide ?? 1));
       }
       const gx = o ? goal.x : this.pod.x + Math.cos(a) * c + Math.sin(b.k * 2.4 + t * 0.6) * 4;
       const gz = o ? goal.z : this.pod.z + Math.sin(a) * c + Math.cos(b.k * 1.7 + t * 0.5) * 4;

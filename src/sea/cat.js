@@ -280,7 +280,7 @@ export class Cat {
       if (this.idle > 0.9) {
         this.idle = 0;
         const shore = this.shoreNear();
-        if (shore) this.leave(shore);
+        if (shore && !sea.finale) this.leave(shore);
       }
       this.at.copy(SEAT);
       if (this.state === "aboard") this.face(0, dt);
