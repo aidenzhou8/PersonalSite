@@ -176,10 +176,10 @@ export function downs({ h, ...o }) {
   return { ...o, coast, height, color: () => clothe(LANDS[o.land], o.seed, { steep: 0.46 }) };
 }
 
-/** A block of high ground with cliffs all round, and a stream that goes over the edge. */
-export function plateau({ h, stream = 1.2, ...o }) {
+/** A block of high ground with cliffs all round, and a stream that goes over the edge. `cave` hollows it out. */
+export function plateau({ h, stream = 1.2, cave, ...o }) {
   const coast = coastline({ wild: 0.26, ...o });
-  const height = (x, z) => {
+  const full = (x, z) => {
     const c = coast(x, z);
     if (c < 0) return beach(c);
     const off = Math.atan2(Math.sin(Math.atan2(z, x) - stream), Math.cos(Math.atan2(z, x) - stream));
@@ -190,7 +190,101 @@ export function plateau({ h, stream = 1.2, ...o }) {
     const cut = noise(x * 0.35, z * 0.35, o.seed + 2) * 1.4;
     return beach(c) + (h + lie * smoothstep(c, 5, 14) - bed * 2.2) * smoothstep(c, 0.4 + cut, 2.1 + cut) * lerp(1, ledge, smoothstep(noise(x * 0.12, z * 0.12, o.seed + 4), 0.45, 0.6));
   };
-  return { ...o, coast, height, stream, color: () => clothe(LANDS[o.land], o.seed) };
+  const isle = { ...o, coast, height: full, full, stream, color: () => clothe(LANDS[o.land], o.seed) };
+  if (!cave) return isle;
+  // measured along the stream (s) and across it (u): a round room, and a way in under the falls
+  const ca = Math.cos(stream);
+  const sa = Math.sin(stream);
+  let edge = 0;
+  while (coast(ca * edge, sa * edge) > 0) edge += 0.1;
+  const den = (isle.den = { ...cave, edge, ca, sa, s: edge - cave.back });
+  den.local = (x, z) => [x * ca + z * sa, -x * sa + z * ca];
+  den.world = (s, u) => [s * ca - u * sa, s * sa + u * ca];
+  den.arch = (u) => (Math.abs(u) < den.w ? den.H * Math.sqrt(1 - (u / den.w) ** 2) : 0);
+  den.wall = (y) => den.r * Math.sqrt(Math.max(0, 1 - Math.pow(Math.max(0, y) / den.top, 2.4)));
+  den.within = (x, z) => {
+    const [s, u] = den.local(x, z);
+    return Math.max(den.r - Math.hypot(s - den.s, u), s > den.s ? den.w - Math.abs(u) : -99);
+  };
+  isle.height = (x, z) => (den.within(x, z) > -1.7 ? -4 : full(x, z));
+  return isle;
+}
+
+/** The roof over the hollow, which is the same hill as before, and the inside of it. */
+export function cavern(roof, inside, isle) {
+  const { den, full, coast } = isle;
+  const grid = (S, U, at, keep) => {
+    const pos = [];
+    const ok = [];
+    const idx = [];
+    for (const s of S)
+      for (const u of U) {
+        const p = at(s, u);
+        pos.push(...p);
+        ok.push(keep(...p, s, u));
+      }
+    const n = U.length;
+    for (let j = 0; j < S.length - 1; j++)
+      for (let i = 0; i < n - 1; i++) {
+        const a = j * n + i;
+        for (const t of [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]]) if (t.every((q) => ok[q])) idx.push(...t);
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  };
+  const span = (a, b, step) => Array.from({ length: Math.ceil((b - a) / step) + 1 }, (_, k) => a + ((b - a) * k) / Math.ceil((b - a) / step));
+  const lid = grid(
+    [...span(den.s - den.r - 3, den.edge - 5, 0.6), ...span(den.edge - 4.9, den.edge + 2.6, 0.14)],
+    span(-den.r - 3, den.r + 3, 0.42),
+    (s, u) => {
+      const [x, z] = den.world(s, u);
+      return [x, Math.max(full(x, z) + 0.05, s > den.s ? den.arch(u) : -9), z];
+    },
+    (x, y, z) => den.within(x, z) > -3 && coast(x, z) > -0.3,
+  );
+  roof.add(lid, M(), isle.color());
+  const rock = [C("#33304f"), C("#4a3f63"), C("#2f6f78")];
+  const paint = (col, v) => {
+    const w = fbm(v.x * 0.35 + v.y * 0.2, v.z * 0.35 + v.y * 0.5, isle.seed + 70, 3);
+    col.copy(rock[0]).lerp(rock[1], clamp((w - 0.35) * 2.4, 0, 1)).lerp(rock[2], 0.75 * smoothstep(1.6 - v.y + w, 0, 1.6));
+  };
+  const rough = (a, y) => 1 + (fbm(Math.cos(a) * 2 + 9 + y * 0.16, Math.sin(a) * 2 + 9 - y * 0.12, isle.seed + 71, 3) - 0.5) * 0.12;
+  const room = grid(
+    span(0, 1, 1 / 34).map((k) => lerp(-3, den.top, 1 - Math.pow(1 - k, 1.7))),
+    span(0, Math.PI * 2, Math.PI / 60),
+    (y, a) => {
+      const r = den.wall(y) * rough(a, y);
+      const [x, z] = den.world(den.s + Math.cos(a) * r, Math.sin(a) * r);
+      return [x, y, z];
+    },
+    (x, y, z) => {
+      const [s, u] = den.local(x, z);
+      return !(s > den.s && Math.abs(u) < den.w - 0.2 && y < den.arch(u) - 0.25);
+    },
+  );
+  inside.add(room, M(), paint);
+  const hall = grid(
+    span(den.s + 2, den.edge + 0.25, 0.22),
+    span(-0.35, Math.PI + 0.35, 0.12),
+    (s, a) => {
+      // a little inside the shape cut for it, so the two never share a surface
+      const c = Math.cos(clamp(a, 0, Math.PI)) * den.w;
+      const y = Math.sin(clamp(a, 0, Math.PI)) * den.H;
+      // and opening out where it meets the room, to cover the ragged edge there
+      const k = s - den.s - Math.sqrt(Math.max(0, den.wall(y) ** 2 - c * c));
+      const f = 0.955 + 0.22 * (1 - smoothstep(k, -0.3, 0.9));
+      const [x, z] = den.world(s, c * f);
+      return [x, a < 0 || a > Math.PI ? -3 : y * f, z];
+    },
+    (x, y, z) => {
+      const [s, u] = den.local(x, z);
+      return Math.hypot(s - den.s, u) > den.wall(y) * 0.97 - 0.4;
+    },
+  );
+  inside.add(hall, M(), paint);
 }
 
 /** Rocks that barely break the water. */
@@ -347,7 +441,7 @@ export function pillar(pile, { r, h, seed, lean = 0, dome = 0, land = "rose" }, 
 
 // ----------------------------------------------------------------- trees
 
-const PUFFS = Array.from({ length: 6 }, (_, s) => {
+export const PUFFS = Array.from({ length: 6 }, (_, s) => {
   const ico = new THREE.IcosahedronGeometry(1, 2);
   ico.deleteAttribute("normal");
   ico.deleteAttribute("uv");
@@ -587,14 +681,16 @@ export function sheep(pile, at, turn, s = 1) {
 export function fallsGeometry(isle, width = 1.5) {
   const a = isle.stream;
   const line = [];
+  const land = isle.full ?? isle.height;
   let edge = 0;
   while (isle.coast(Math.cos(a) * edge, Math.sin(a) * edge) > 0) edge += 0.1;
-  for (let r = edge - 9; r < edge + 0.6; r += 0.12) line.push([r, Math.max(0, isle.height(Math.cos(a) * r, Math.sin(a) * r)) + 0.16]);
+  for (let r = edge - 9; r < edge + 0.6; r += 0.12) line.push([r, Math.max(0, land(Math.cos(a) * r, Math.sin(a) * r)) + 0.16]);
   // water doesn't climb, and once it's falling it falls clear of the rock
   for (let k = 1; k < line.length; k++) {
     line[k][1] = Math.min(line[k][1], line[k - 1][1]);
     if (line[k - 1][1] - line[k][1] > 0.12) line[k][0] = Math.max(line[k][0], line[k - 1][0]) + 0.05;
   }
+  if (isle.den) for (const q of line) q[0] = Math.max(q[0], edge + 0.95 * smoothstep(16 - q[1], 0, 6) - 99 * (q[1] > 16));
   const pos = [];
   const uv = [];
   const idx = [];
@@ -615,6 +711,7 @@ export function fallsGeometry(isle, width = 1.5) {
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
+  g.side = V(sx, 0, sz);
   g.foot = V(Math.cos(a) * line[line.length - 1][0], 0, Math.sin(a) * line[line.length - 1][0]);
   return g;
 }

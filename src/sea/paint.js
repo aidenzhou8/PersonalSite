@@ -24,6 +24,7 @@ export const U = {
   uHor: { value: c("#000") },
   uLight: { value: c("#000") },
   uShade: { value: c("#000") },
+  uInside: { value: 0 }, // how far off the boat is, while we're looking into a cave
   uNight: { value: 0 },
   uSun: { value: new THREE.Vector3() },
   uMoon: { value: new THREE.Vector3() },
@@ -308,9 +309,17 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   ${COMMON} ${SKY} ${DISTANCE}
-  uniform float uLit, uGrain;
+  uniform float uLit, uGrain, uCloud, uInside;
   varying vec3 vP, vN, vC, vLocal; varying float vG, vS;
   void main(){
+    #ifdef STONE
+      // rock seen from within: out of the way if it's in front of us, and dark if it isn't
+      if(!gl_FrontFacing && uInside > 0.){
+        if(length(vP - cameraPosition) < uInside) discard;
+        gl_FragColor = vec4(mix(vec3(.035, .03, .08), vec3(.03, .1, .12), smoothstep(2., 0., vP.y)), 1.);
+        return;
+      }
+    #endif
     vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
     float x = dot(n, uKey) * .5 + .5;
     float brush = fbm(vLocal.xz * .55 + vLocal.y * vec2(.31, .47)) - .5;
@@ -334,6 +343,8 @@ const FRAG = /* glsl */ `
     // moonlight is softer: shadows borrow blue from the sea, edges melt
     vec3 dark = a * mix(uShade * 1.18, uShade * .95 + uHor * .34, uNight);
     dark *= 1. + uNight * .22 * (1. - abs(n.y));
+    // cloud lets the light through: its underside is only a little cooler than its top
+    dark = mix(dark, a * mix(mix(uShade, uHor, .55), uLight, .34) * mix(1.12, 1.5, uNight), uCloud);
     vec3 lit = a * uLight * mix(1.06, .78, uNight);
     float soft = uNight * .10 + uRain * .06;
     vec3 k = mix(dark, mix(dark, lit, .56), smoothstep(.40 - soft, .49 + soft, x));
@@ -356,13 +367,13 @@ const FRAG = /* glsl */ `
 `;
 
 /** `grain`: 0 for rock in level beds, 1 for rock fluted by the rain. */
-export function gouache({ stone = false, swim = false, grain = 0 } = {}) {
+export function gouache({ stone = false, swim = false, grain = 0, cloud = 0 } = {}) {
   const defines = {};
   if (stone) defines.STONE = 1;
   if (swim) defines.SWIM = 1;
   return new THREE.ShaderMaterial({
     defines,
-    uniforms: { ...U, uLit: { value: 0 }, uSwim: { value: 0 }, uGrain: { value: grain } },
+    uniforms: { ...U, uLit: { value: 0 }, uSwim: { value: 0 }, uGrain: { value: grain }, uCloud: { value: cloud } },
     vertexShader: VERT,
     fragmentShader: FRAG,
     side: THREE.DoubleSide,
@@ -634,23 +645,177 @@ export function fireflyMaterial() {
 }
 
 /** Water going over an edge. uv: across (-1 to 1), and how far along it has come. */
-export function fallsMaterial() {
+export function fallsMaterial(side = new THREE.Vector3()) {
   return new THREE.ShaderMaterial({
-    uniforms: U,
+    uniforms: { ...U, uPart: { value: 0 }, uSide: { value: side }, uGlow: { value: 0 } },
     transparent: true,
     side: THREE.DoubleSide,
-    vertexShader: `varying vec2 vQ; varying vec3 vP; void main(){ vQ = uv; vec4 w = modelMatrix * vec4(position, 1.); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    vertexShader: /* glsl */ `
+      uniform float uPart; uniform vec3 uSide; varying vec2 vQ; varying vec3 vP; varying float vGap;
+      void main(){
+        vQ = uv; vGap = smoothstep(17., 5., position.y) * uPart;
+        vec4 w = modelMatrix * vec4(position + uSide * uv.x * vGap * 2.6, 1.); vP = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
     fragmentShader: /* glsl */ `
-      ${COMMON} varying vec2 vQ; varying vec3 vP;
+      ${COMMON} uniform float uGlow; varying vec2 vQ; varying vec3 vP; varying float vGap;
       void main(){
         float t = uTime * 7.;
         float n = noise(vec2(vQ.x * 3.4, vQ.y * .22 - t * .22)) * .65 + noise(vec2(vQ.x * 9., vQ.y * .5 - t * .5)) * .35;
         vec3 k = mix(mix(uMid, uHor, .45), uLight, smoothstep(.22, .52, n) * mix(.95, .6, uNight));
         k = mix(k, uLight, smoothstep(5., 0., vP.y) * .5 * (1. - uNight * .5));
+        k = mix(k, mix(vec3(.35, .95, .9), vec3(1., .8, .5), smoothstep(12., 0., vP.y)), uGlow * uNight * (.35 + .4 * n));
         float a = smoothstep(1., .72, abs(vQ.x) + (n - .5) * .35);
+        // for a small boat it draws itself aside, like a curtain
+        a *= mix(1., smoothstep(vGap * .74 - .1, vGap * .74 + .08, abs(vQ.x) + (n - .5) * .3), smoothstep(0., .15, vGap));
         vec3 d = vP - cameraPosition; float dist = reach(d);
         gl_FragColor = vec4(recede(k, normalize(d), dist, vP.y), a * (1. - rim(dist)));
       }`,
+  });
+}
+
+/** Pictures on the wall of the cave, which go about their business. */
+export function paintingsMaterial(map, den) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, tMap: { value: map }, uWake: { value: 0 }, uDen: { value: new THREE.Vector4(den.r, den.top, den.w, 0) } },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      attribute vec4 place; attribute vec3 what; uniform float uTime, uWake; uniform vec4 uDen;
+      varying vec2 vQ; varying vec3 vWhat; varying float vA;
+      void main(){
+        float wave = place.w == 0. ? 0. : sin(uTime * 1.3 + what.z) * .12;
+        float y = max(.3, place.y - position.y * place.z + wave);
+        float r = uDen.x * sqrt(max(.02, 1. - pow(y / uDen.y, 2.4))) * .9;
+        float mid = place.x - uTime * place.w;
+        float a = mid + position.x * place.z / r;
+        vec3 p = vec3(cos(a) * r, y, sin(a) * r);
+        // nobody is painted across the way in
+        float off = abs(atan(sin(mid), cos(mid)));
+        vA = smoothstep((uDen.z + place.z * .5) / uDen.x, (uDen.z + place.z * 1.6) / uDen.x, off);
+        // they come alight from the far wall outwards
+        vA *= smoothstep(0., .22, uWake * 1.3 - (3.1416 - off) / 3.1416 - what.y * .08);
+        vQ = position.xy * .5 + .5; vWhat = what;
+        // and never seen from behind
+        vec4 w = modelMatrix * vec4(p, 1.);
+        vA *= smoothstep(0., .3, dot(normalize(modelMatrix[3].xz - w.xz), normalize(cameraPosition.xz - w.xz)));
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON} uniform sampler2D tMap; varying vec2 vQ; varying vec3 vWhat; varying float vA;
+      void main(){
+        if(vA < .01) discard;
+        float frame = floor(mod(uTime * 5. + vWhat.z, 6.));
+        vec2 q = clamp(vQ, .01, .99);
+        float a = texture2D(tMap, vec2((q.x + frame) / 6., (q.y + vWhat.x) / 8.)).a;
+        a *= .55 + .6 * noise(vQ * 9. + vWhat.z * 7.); // the wall shows through the paint
+        vec3 k = mix(vec3(1., .62, .28), vec3(1., .86, .55), fract(vWhat.y * 7.));
+        k = mix(k, vec3(.42, .95, .86), step(.68, fract(vWhat.y * 13.)));
+        if(vWhat.x == 3. || vWhat.x == 7.) k = vec3(1., .8, .45);
+        gl_FragColor = vec4(k * a * vA * (.98 + .16 * sin(uTime * 1.1 + vWhat.z)), 1.);
+      }`,
+  });
+}
+
+/** Strings of light, tuned by whoever strung them. */
+export function stringsMaterial(n) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uRing: { value: new Array(n).fill(0) }, uShow: { value: 0.5 } },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      attribute vec3 to; attribute vec2 along; attribute float id; uniform float uTime, uRing[${n}];
+      varying float vR, vU, vS; varying vec3 vP;
+      void main(){
+        float u = along.x, r = uRing[int(id + .5)];
+        vec3 p = mix(position, to, u);
+        p.y -= sin(u * 3.1416) * 1.1;
+        p.y += sin(u * 3.1416 * (1. + mod(id, 3.))) * sin(uTime * (31. + id) ) * r * .55;
+        vec4 w = modelMatrix * vec4(p, 1.);
+        vec3 eye = cameraPosition - w.xyz; float far = length(eye);
+        vec3 dir = mat3(modelMatrix) * normalize(to - position);
+        w.xyz += normalize(cross(dir, eye)) * along.y * (.035 + far * .0011) * (1. + r * 1.6);
+        vP = w.xyz; vR = r; vU = u; vS = along.y;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON} uniform float uShow; varying float vR, vU, vS; varying vec3 vP;
+      void main(){
+        vec3 d = vP - cameraPosition; float dist = reach(d);
+        // light runs along them even when nobody is playing
+        float glint = pow(.5 + .5 * sin(vU * 9. - uTime * 1.3 + vP.y), 6.);
+        vec3 k = mix(mix(uLight, vec3(1.), .4), vec3(1., .84, .5), min(1., vR * 1.4 + uNight * .4));
+        float a = (uShow * (.38 + .4 * glint) + vR) * (1. - vS * vS * .6) * (1. - rim(dist)) * exp(-dist * .006);
+        gl_FragColor = vec4(murk(k, normalize(d), dist), min(1., a));
+      }`,
+  });
+}
+
+/** The tops of clouds, from above. */
+export function cloudsMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uShow: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: `attribute float layer; varying float vL; varying vec3 vP; void main(){ vL = layer; vec4 w = modelMatrix * vec4(position, 1.); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON} uniform float uShow; varying float vL; varying vec3 vP;
+      void main(){
+        vec3 d = vP - cameraPosition; float dist = length(d); d /= dist;
+        vec2 p = vP.xz * .021 + uTime * vec2(.006, .003);
+        float n = fbm(p + noise(p * 2.3 + 7.) * .5), up = .26 + vL * .30;
+        float a = smoothstep(up, up + .09, n);
+        if(a * uShow < .01) discard;
+        // which side of the billow this is, from how fast it thickens towards the light
+        float lit = clamp((fbm(p + noise(p * 2.3 + 7.) * .5 - normalize(uKey.xz + .001) * .16) - n) * -3.2 + .5, 0., 1.);
+        vec3 k = mix(mix(uMid, uShade, .4), mix(uLight, vec3(1.), .25), smoothstep(.12, .85, vL * .7 + lit * .45));
+        k = mix(k, k * .55 + uHor * .2, uNight * .7);
+        k = mix(k, far_(vec3(d.x, .02, d.z)), smoothstep(90., 290., dist) * .85);
+        gl_FragColor = vec4(k, a * uShow * mix(.8, .95, vL) * smoothstep(318., 240., length(d.xz) * dist));
+      }`,
+  });
+}
+
+/** Someone made of fireflies. uForm: 0 scattered over the hill, 1 himself. */
+export function deerMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uPx: { value: 800 }, uForm: { value: 0 }, uFade: { value: 0 }, uWalk: { value: 0 }, uStep: { value: 0 }, uHome: { value: new THREE.Vector4() } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      attribute vec3 leg, from; attribute float seed; uniform vec4 uHome; uniform float uTime, uPx, uForm, uFade, uWalk, uStep; varying float vA; varying vec3 vK;
+      void main(){
+        vec3 p = position;
+        if(leg.y > 0.){
+          float w = uWalk + leg.x, down = max(0., leg.y - p.y), k = down / leg.y;
+          float lift = max(0., cos(w)) * uStep;
+          p.z -= sin(w) * .34 * down * uStep;
+          p.z += lift * k * (1. - k) * 5.;
+          p.y += lift * 1.5 * k * k;
+        }
+        p.y += sin(uWalk * 2.) * .16 * uStep + sin(uTime * .8) * .05;
+        p.y += smoothstep(-3., -6., position.z) * sin(uWalk * 2. + 1.) * .22 * uStep;
+        float s = seed * 61.;
+        p += vec3(sin(uTime * .9 + s), sin(uTime * 1.1 + s * 2.), cos(uTime * .8 + s * 3.)) * .07;
+        // each finds its place in its own time, by a roundabout way
+        float f = smoothstep(seed * .62, seed * .62 + .38, uForm);
+        vec3 h = from + vec3(sin(uTime * .31 + s) * 1.6, sin(uTime * .47 + s * 2.) * .5, cos(uTime * .27 + s * 3.) * 1.6) + uHome.xyz;
+        // the hill they come from, as seen from where he's standing
+        h.xz = vec2(h.x * cos(uHome.w) - h.z * sin(uHome.w), h.x * sin(uHome.w) + h.z * cos(uHome.w));
+        float a = (1. - f) * f * 7.;
+        vec3 q = mix(h, p, f); q.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * q.xz; q.y += f * (1. - f) * 14.;
+        vec4 m = modelViewMatrix * vec4(q, 1.); gl_Position = projectionMatrix * m;
+        float beat = .62 + .38 * sin(uTime * (1. + seed * 1.6) + s);
+        gl_PointSize = clamp(uPx * mix(.34, .52, fract(seed * 7.)) / -m.z, 2., 26.);
+        vA = uFade * beat * mix(.55, 1., f);
+        vK = mix(vec3(1., .93, .6), vec3(.55, 1., .86), smoothstep(8., 1., position.y) * f);
+      }`,
+    fragmentShader: `varying float vA; varying vec3 vK; void main(){ float r = length(gl_PointCoord - .5) * 2.; if(r > 1. || vA < .01) discard; gl_FragColor = vec4((vK * smoothstep(.42, .0, r) + vK * vec3(.8, .8, .5) * pow(1. - r, 2.4) * .42) * vA, 1.); }`,
   });
 }
 

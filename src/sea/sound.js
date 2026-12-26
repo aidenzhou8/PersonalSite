@@ -18,6 +18,11 @@ const VOICES = {
   glass: { parts: [[1, 1], [2, 0.12]], attack: 0.03, len: 1.5 },
   wood: { parts: [[1, 1], [3.93, 0.3]], attack: 0.003, len: 0.55 },
   bow: { parts: [[1, 1], [2, 0.3], [3, 0.12]], attack: 2.6, len: 3.1 },
+  drip: { parts: [[1, 1], [1.5, 0.2]], attack: 0.004, len: 0.9 },
+  brass: { parts: [[1, 1], [2, 0.5], [3, 0.28], [4, 0.1]], attack: 1.1, len: 5 },
+  tin: { parts: [[1, 1], [2.41, 0.4], [4.2, 0.16]], attack: 0.002, len: 1 },
+  string: { parts: [[1, 1], [2, 0.45], [3, 0.26], [4, 0.14], [5, 0.07]], attack: 0.012, len: 2.8 },
+  drum: { parts: [[1, 1], [1.6, 0.2]], attack: 0.006, len: 0.8 },
 };
 
 /** What each landmark plays on step n of a chord: [voice, scale step, volume] */
@@ -29,6 +34,13 @@ const PARTS = {
   stairs: (n) => (n % 16 < 9 ? [["glass", 5 + (n % 16), 0.032]] : []),
   stones: (n, c) => ([0, 3, 6, 8, 11, 14].includes(n % 16) ? [["wood", c[(n * 3) % 4], 0.085]] : []),
   door: (n, c) => (n % 8 === 0 ? [["bow", c[n % 16 ? 3 : 1] + 5, 0.038]] : []),
+  // the ones that have to be woken first
+  falls: (n, c) => (n % 2 ? [["drip", c[(n * 5) % 4] + 10 - (n % 3), 0.024]] : []),
+  peak: (n, c) => (n % 16 === 0 ? [["brass", c[0] - 5, 0.04], ["brass", c[2] - 5, 0.026]] : []),
+  sheep: (n, c) => ([2, 5, 6, 11, 13].includes(n) ? [["tin", c[n % 4] + 5, 0.022]] : []),
+  deer: (n, c) => (n % 4 === 2 ? [["glass", c[(n >> 2) % 4] + 10, 0.028]] : []),
+  harp: (n, c) => (n % 8 < 6 ? [["string", c[[0, 1, 2, 3, 2, 1][n % 8]] + (n > 7 ? 5 : 0), 0.034]] : []),
+  turtle: (n, c) => (n % 8 === 0 ? [["drum", -10, 0.16]] : n % 8 === 1 ? [["drum", -10, 0.09]] : n === 12 ? [["choir", c[0] - 5, 0.03]] : []),
 };
 
 export class Sound {
@@ -95,6 +107,24 @@ export class Sound {
     rain.connect(band).connect(this.rain).connect(this.out);
     rain.start();
 
+    // falling water, and the wind there is on top of things
+    const air = (type, frequency, Q, buffer) => {
+      const s = ctx.createBufferSource();
+      const f = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      const pan = ctx.createStereoPanner();
+      Object.assign(s, { buffer, loop: true });
+      f.type = type;
+      f.frequency.value = frequency;
+      f.Q.value = Q;
+      gain.gain.value = 0;
+      s.connect(f).connect(gain).connect(pan).connect(this.out);
+      s.start();
+      return { gain: gain.gain, pan: pan.pan, tone: f.frequency };
+    };
+    this.roar = air("lowpass", 900, 0.3, patter);
+    this.wind = air("bandpass", 520, 1.4, hiss);
+
     this.parts = {};
     for (const id of Object.keys(PARTS)) {
       const gain = ctx.createGain();
@@ -104,6 +134,12 @@ export class Sound {
       pan.connect(this.out);
       pan.connect(this.verb);
       this.parts[id] = { gain, pan, level: 0 };
+      if (id === "harp") {
+        // the strings can be played whether or not the towers are joining in
+        const wet = (this.parts[id].wet = ctx.createGain());
+        wet.connect(this.out);
+        wet.connect(this.verb);
+      }
     }
     this.step = 0;
     this.clock = ctx.currentTime + 0.3;
@@ -221,15 +257,57 @@ export class Sound {
   meow() {
     this.slide(520, 830, 0.42, 0.06, "triangle");
   }
+  /** Unmistakable. */
+  baa(k = 1, vol = 0.05) {
+    if (!this.on) return;
+    const { ctx } = this;
+    const t = ctx.currentTime;
+    const len = 0.55 + Math.random() * 0.3;
+    const o = ctx.createOscillator();
+    const shake = ctx.createOscillator();
+    const deep = ctx.createGain();
+    const mouth = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(300 * k, t);
+    o.frequency.linearRampToValueAtTime(255 * k, t + len);
+    shake.frequency.value = 9;
+    deep.gain.value = vol * 0.5;
+    mouth.type = "bandpass";
+    mouth.frequency.value = 900 * k;
+    mouth.Q.value = 1.1;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.05);
+    g.gain.linearRampToValueAtTime(0, t + len);
+    shake.connect(deep).connect(g.gain);
+    o.connect(mouth).connect(g);
+    g.connect(this.out);
+    g.connect(this.verb);
+    for (const q of [o, shake]) {
+      q.start(t);
+      q.stop(t + len);
+    }
+  }
+  /** One string of the harp. */
+  twang(step, vol = 0.09, delay = 0) {
+    if (this.on) this.voice("string", step, vol, this.ctx.currentTime + delay, this.parts.harp.wet);
+  }
   whale() {
     this.slide(92, 158, 4.4, 0.11);
     this.slide(184, 300, 4, 0.025);
   }
 
   /** Called every frame: the sea breathes, and now and then a few notes drift by. */
-  tick(time, speed, night, near, rain) {
+  tick(time, speed, night, near, rain, { falls, wind } = {}) {
     if (!this.on) return;
     const now = this.ctx.currentTime;
+    if (falls) {
+      this.roar.gain.setTargetAtTime(falls.level * 0.34, now, 0.5);
+      this.roar.pan.setTargetAtTime(falls.pan, now, 0.3);
+      this.roar.tone.setTargetAtTime(500 + falls.level * 1500, now, 0.5);
+      this.wind.gain.setTargetAtTime(wind * (0.5 + 0.2 * Math.sin(time * 0.7)), now, 0.6);
+      this.wind.tone.setTargetAtTime(480 + 170 * Math.sin(time * 0.43) + 90 * Math.sin(time * 1.1), now, 0.5);
+    }
     this.sea.gain.setTargetAtTime(0.12 + 0.05 * Math.sin(time * 0.5) + speed * 0.012, now, 0.3);
     this.lp.frequency.setTargetAtTime(340 + speed * 55, now, 0.4);
     this.rain.gain.setTargetAtTime(rain * 0.16, now, 0.8);

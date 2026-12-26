@@ -104,7 +104,8 @@ export class Cat {
   comeBack() {
     this.thing.shore.leave?.();
     this.g.visible = true;
-    this.queue = [{ p: SEAT.clone(), leap: true, into: this.sea.boat, quick: true }];
+    // from high enough up, there's a better way down
+    this.queue = [{ p: SEAT.clone(), leap: true, into: this.sea.boat, quick: true, glide: this.world.y > 13 }];
     this.act = null;
     this.speed = 0;
     this.state = "coming";
@@ -144,12 +145,14 @@ export class Cat {
     const marks = [];
     let hide = false;
     let climb = false;
+    let brisk = false;
     while (this.queue.length && !this.queue[0].leap && !this.queue[0].appear) {
       const q = this.queue.shift();
       if (q.p.distanceTo(pts[pts.length - 1]) > 0.15) pts.push(q.p);
       if (q.land) marks.push([pts.length - 1, q.land]);
       hide ||= q.hide;
       climb ||= q.climb;
+      brisk ||= q.brisk;
     }
     if (pts.length < 2) return;
     const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
@@ -158,7 +161,7 @@ export class Cat {
     // on a climb it keeps facing the rock, even where the rock leans out
     const last = pts[pts.length - 1];
     const heading = climb ? Math.atan2(pts[0].x - last.x, pts[0].z - last.z) : null;
-    this.act = { kind: "walk", heading, curve, len, d: 0, hide, marks: marks.map(([i, f]) => [(i / (pts.length - 1)) * len, f]), top: len > 26 ? 6.6 : len > 14 ? 5 : 3.5 };
+    this.act = { kind: "walk", heading, curve, len, d: 0, hide, marks: marks.map(([i, f]) => [(i / (pts.length - 1)) * len, f]), top: brisk ? 8.4 : len > 26 ? 6.6 : len > 14 ? 5 : 3.5 };
   }
 
   step(dt) {
@@ -231,6 +234,37 @@ export class Cat {
       j.flat = d / j.len;
       j.stage = "air";
       j.t = 0;
+      if (j.glide) {
+        j.stage = "glide";
+        j.start = this.g.parent.localToWorld(this.at.clone());
+        j.len = 2.4 + j.start.y * 0.075;
+        this.sea.sound.chord([4, 7, 9, 12], 0.06, 0.1);
+      }
+    }
+    if (j.stage === "glide") {
+      // one hop off the top, the umbrella opens, and the air does the rest
+      const k = (j.k = Math.min(1, j.t / j.len));
+      this.gliding = Math.max(0.001, k);
+      const e = k * k * (3 - 2 * k);
+      const boat = this.sea.boat;
+      const to = boat.localToWorld(j.p.clone());
+      const p = j.start.clone().lerp(to, e);
+      p.y = THREE.MathUtils.lerp(j.start.y, to.y, k ** 1.25) + 11 * k * (1 - k) ** 6;
+      const sway = Math.sin(k * 15) * (1 - k) * Math.min(1, k * 6);
+      p.x += sway * 1.1;
+      p.z += Math.cos(k * 11) * sway * 0.7;
+      const dx = to.x - j.start.x;
+      const dz = to.z - j.start.z;
+      this.at.copy(boat.worldToLocal(p));
+      this.yaw += near(Math.atan2(-dx, -dz) - turnOf(boat) - this.yaw) * (1 - Math.exp(-3 * dt));
+      this.pitch = damp(this.pitch, k > 0.93 ? 0 : 0.95 + sway * 0.25, k > 0.93 ? 12 : 5, dt);
+      if (k < 1) return;
+      this.gliding = 0;
+      this.at.copy(j.p);
+      j.stage = "land";
+      j.t = 0;
+      this.sea.nudge(-1.4);
+      this.sea.drop(this.sea.x, this.sea.z, 1.2);
     }
     if (j.stage === "air") {
       const t = Math.min(j.t, j.len);
@@ -323,8 +357,10 @@ export class Cat {
     g.getWorldPosition(this.world);
 
     const wet = sea.wx.rain > 0.3 && !this.busy && Math.max(body.sit, body.curl) > 0.7 ? 1 : 0;
-    this.umbrella.scale.setScalar(Math.max(0.0001, damp(this.umbrella.scale.x, wet, wet ? 5 : 12, dt)));
+    const fly = this.gliding ? 1 : 0;
+    this.umbrella.scale.setScalar(Math.max(0.0001, damp(this.umbrella.scale.x, Math.max(wet, fly * 1.35), wet || fly ? 5 : 12, dt)));
     this.umbrella.rotation.z = Math.sin(t * 1.4) * 0.07 - 0.08;
+    this.umbrella.rotation.x = -this.pitch * fly; // it hangs from the handle
 
     // at rest it looks towards the nearest unopened letter; moving, where it's going
     const best = sea.nearestLetter();

@@ -9,6 +9,7 @@ import { Cat, feeler, stroll } from "./cat";
 import { Rig } from "./rig";
 import { Finale, Stars } from "./finale";
 import { keep, recall } from "./memory";
+import { Wonders } from "./wonders";
 
 // The sea is a torus: sail far enough in any direction and you come home.
 const L = 560;
@@ -86,6 +87,7 @@ export class Sea {
     this.chartShallows();
     this.makeBoat();
     this.makeCreatures();
+    this.wonders = new Wonders(this, this.found);
     this.stars = new Stars(this);
     this.rain = this.mesh(T.rainGeometry(), P.rainMaterial());
     this.rain.frustumCulled = false;
@@ -350,6 +352,7 @@ export class Sea {
     }
 
     // and everything in between: see chart.js
+    this.found = {};
     for (const spec of WORLD) this.settle(spec, rand);
 
     // letters
@@ -373,7 +376,7 @@ export class Sea {
     this.terrain.push({ thing, height, coast, block, reach: R * long * 1.45 });
   }
 
-  settle({ kind, at: [x, z], lift, mist = 0, pillars, ...spec }, rand) {
+  settle({ kind, id, at: [x, z], lift, mist = 0, pillars, ...spec }, rand) {
     const p = new T.Pile();
     const solids = [];
     const extra = [];
@@ -408,7 +411,8 @@ export class Sea {
       if (kind === "slab") {
         grow("oak", 5, () => 1.2 + rand() * 0.7, { ok: (a) => a.y < spec.h * 0.55 });
         grow("bush", 14, () => 0.6 + rand() * 0.5);
-        for (let k = 0; k < 6; k++) {
+        // on the one that's asleep, the sheep can move
+        for (let k = 0; k < 6 && !id; k++) {
           const q = tops[Math.floor(rand() * tops.length)];
           if (Math.hypot(q.x, q.z) < R) G.sheep(p, q, rand() * 6.28, 1.1);
         }
@@ -423,8 +427,15 @@ export class Sea {
         grow("oak", 20, () => 1.5 + rand() * 1.1, { ok: dry, room: 0.85 });
         grow("pine", 9, () => 1.5 + rand() * 0.8, { ok: dry });
         grow("bush", 26, () => 0.9 + rand() * 0.6, { ok: dry, room: 0.8 });
-        const falls = G.fallsGeometry(isle, 2.3);
-        extra.push(this.mesh(falls, P.fallsMaterial()));
+        const falls = G.fallsGeometry(isle, isle.den ? 3.5 : 2.3);
+        extra.push(this.mesh(falls, P.fallsMaterial(falls.side)));
+        if (isle.den) {
+          const inside = new T.Pile();
+          G.cavern(p, inside, isle);
+          const wall = P.gouache();
+          wall.side = THREE.FrontSide; // turn round in there, and we look in through it
+          extra.push(this.mesh(inside.build(), wall));
+        }
         extra.push(this.drift(34, () => [falls.foot.x + (rand() - 0.5) * 5, 0, falls.foot.z + (rand() - 0.5) * 5], P.driftMaterial({ color: "#ffffff", rise: true, size: 1.5, height: 5 })));
         this.foot = falls.foot;
       }
@@ -443,11 +454,22 @@ export class Sea {
     }
     const t = this.place(x, z, { lift, solids });
     this.terrain.push(...stacks.map((q) => ({ thing: t, ...q })));
-    if (isle) this.chart(t, isle);
+    if (isle && id !== "turtle") this.chart(t, isle);
+    else if (isle) {
+      // this one turns, and its ground turns with it
+      const turned = (f) => (a, b) => {
+        const c = Math.cos(t.group.rotation.y);
+        const s = Math.sin(t.group.rotation.y);
+        return f(a * c - b * s, a * s + b * c);
+      };
+      this.chart(t, { ...isle, height: turned(isle.height), coast: turned(isle.coast) });
+      t.alive = true;
+    }
     t.group.add(this.mesh(p.build(), mat), ...extra);
     if (mist) t.group.add(this.veil(mist, spec.R ?? 16, rand));
     if (kind === "plateau") this.falls = t;
     else if (isle && kind !== "skerries") this.anywhere(t, isle, tops, p.planted || [], (this.wild = (this.wild ?? 0) + 1));
+    if (id) this.found[id] = { t, isle, tops, spec: { ...spec, pillars }, falls: extra.find((o) => o.material?.uniforms?.uPart), solid: this.solids.find((s) => s.thing === t) };
   }
 
   /** Mist that hangs about an island, `n` banks of it. */
@@ -510,6 +532,7 @@ export class Sea {
     const known = new Set();
     for (const q of this.terrain) {
       known.add(q.thing);
+      if (q.thing.alive) continue; // there's no shallow water round one of them. Nobody has noticed
       stain(q.thing.x + (q.dx ?? 0), q.thing.z + (q.dz ?? 0), q.reach, q.coast);
     }
     for (const s of this.solids) if (!known.has(s.thing)) stain(s.thing.x + s.dx, s.thing.z + s.dz, s.r, (x, z) => (s.r - Math.hypot(x, z)) * 1.6);
@@ -916,11 +939,12 @@ export class Sea {
     this.sail(dt);
     this.moveWorld(dt, night);
     this.moveCreatures(dt, night);
+    this.wonders.update(dt, night);
     this.cat.update(dt, this.going);
     this.moveCamera(dt);
     this.finale?.film(dt, goal);
     this.stars.update(night, dt);
-    if (this.sound.on) this.sound.tick(time, this.speed, night, this.score(), this.wx.rain);
+    if (this.sound.on) this.sound.tick(time, this.speed, night, this.score(), this.wx.rain, this.wonders.level);
   }
 
   /** How loudly each landmark plays from here. Once visited, it never quite falls silent. */
@@ -936,6 +960,13 @@ export class Sea {
       const pan = (dx * Math.cos(this.camYaw) - dz * Math.sin(this.camYaw)) / Math.max(d, 14);
       const usual = Math.max(level, this.memory.heard.includes(id) ? 0.14 : 0);
       near[id] = { level: this.away ? this.finale.level(id, usual) : usual, pan: pan * 0.7 };
+    }
+    for (const [id, t] of Object.entries(this.wonders.at)) {
+      const dx = wrap(t.x - this.x);
+      const dz = wrap(t.z - this.z);
+      const d = Math.hypot(dx, dz);
+      const pan = (dx * Math.cos(this.camYaw) - dz * Math.sin(this.camYaw)) / Math.max(d, 14);
+      near[id] = { level: this.away || !this.wonders.awake(id) ? 0 : Math.max(0.1, THREE.MathUtils.smoothstep(130 - d, 0, 95)), pan: pan * 0.7 };
     }
     return near;
   }
@@ -1007,6 +1038,13 @@ export class Sea {
         const dz = wrap(this.z - s.thing.z - s.dz);
         const d = Math.hypot(dx, dz) || 1;
         const r = s.r + 1.7;
+        const way = d < r + 3 && s.gate?.(dx, dz);
+        if (way) {
+          if (way[0] !== dx || way[1] !== dz) this.speed *= 1 - dt * 0.8;
+          this.x += way[0] - dx;
+          this.z += way[1] - dz;
+          continue;
+        }
         if (d < r) {
           this.x += (dx / d) * (r - d);
           this.z += (dz / d) * (r - d);
@@ -1057,7 +1095,7 @@ export class Sea {
       o.tall ??= new THREE.Box3().setFromObject(o.group).max.y - o.group.position.y + 2;
       const down = Math.max(0, Math.hypot(x - this.x, z - this.z) - 172) / 92;
       const up = o.lift * this.floating - down * down * (o.tall + o.lift * this.floating) * low;
-      o.group.position.set(x, up + Math.sin(t * 0.35 + o.phase) * 0.9 * this.floating, z);
+      o.group.position.set(x, up + (o.rise ?? 0) + Math.sin(t * 0.35 + o.phase) * 0.9 * this.floating, z);
     }
 
     for (const b of this.bottles) {
@@ -1246,7 +1284,16 @@ export class Sea {
       look.yaw = damp(look.yaw, 0, 1.6, dt);
       look.up = damp(look.up, 0, 1.6, dt);
     }
-    this.camYaw += (want - this.camYaw) * (1 - Math.exp(-(cat.ashore ? 0.9 : 1.5) * dt));
+    // on a long climb we go with it, keeping to the open side of the hill
+    const climbing = cat.gliding ? cat.gliding < 0.96 : Boolean(cat.ashore && cat.thing?.shore.follow && Math.hypot(this.x - w.x, this.z - w.z) > 4);
+    this.follow = damp(this.follow ?? 0, climbing && !this.away ? 1 : 0, climbing ? 0.75 : 1.3, dt);
+    const f = THREE.MathUtils.smoothstep(this.follow, 0.02, 0.98);
+    if (climbing && !cat.gliding) {
+      const { x, z } = cat.at;
+      want = Math.hypot(x, z) > 5 && cat.state === "going" ? Math.atan2(x, z) : this.camYaw;
+      want = this.camYaw + near(want - this.camYaw);
+    }
+    this.camYaw += (want - this.camYaw) * (1 - Math.exp(-(cat.ashore ? (climbing ? 0.5 : 0.9) : 1.5) * dt));
     this.turned = damp(this.turned ?? 0, look.yaw, 9, dt);
     this.high = damp(this.high ?? 0, g > 0.01 ? (Math.max(0, w.y - 2) * 0.6 + (cat.thing?.shore.above ?? 0) * 0.6) * g : 0, 1.3, dt);
     this.raised = damp(this.raised ?? 0, look.up, 9, dt);
@@ -1254,24 +1301,33 @@ export class Sea {
     if (this.keys.has("Equal")) this.zoomBy(Math.exp(-dt * 1.2));
     this.zoomed = damp(this.zoomed, this.zoom, 5, dt);
     // stand back a little, unasked, to take in somewhere new
-    const z = this.zoomed * (1 + 0.3 * g * THREE.MathUtils.smoothstep(2.2, this.zoomed, 3));
+    let z = this.zoomed * (1 + 0.3 * g * THREE.MathUtils.smoothstep(2.2, this.zoomed, 3));
+    // and look up, when there's something tall to look at
+    this.awed = damp(this.awed ?? 0, cat.ashore || this.away ? 0 : this.wonders.awe, 0.7, dt);
+    z *= 1 + this.awed * 0.42 * THREE.MathUtils.smoothstep(2.4, this.zoomed, 3.2);
+    z = THREE.MathUtils.lerp(z, Math.min(z, 0.9), this.wonders.indoors);
     const sx = Math.sin(this.camYaw + this.turned);
     const cx = Math.cos(this.camYaw + this.turned);
     const sway = this.calm ? 0 : Math.sin(this.time * 0.35) * 0.22;
     const lift = this.floating * 0.4;
-    const rise = (z < 1 ? 4.1 - (1 - z) * 3.4 : 4.1 + (z - 1) * 4.7) + this.high + this.raised;
+    const rise = (z < 1 ? 4.1 - (1 - z) * 3.4 : 4.1 + (z - 1) * 4.7) + this.high * (1 - f) + this.raised;
     let back = (12.2 + this.speed * 0.13) * z;
-    // come in closer rather than stand inside a hill, or behind one
-    this.pull = damp(this.pull ?? 1, this.sight(sx * back, rise, cx * back), 2.6, dt);
-    back *= this.pull;
-    const tall = Math.max(2.2 + (rise - 2.2) * this.pull, this.terrainAt(this.x + sx * back, this.z + cx * back) + 1.6);
-    this.stand = damp(this.stand ?? tall, tall, 6, dt);
-    this.camera.position.set(this.x + sx * back + cx * sway, this.stand + sway * 0.5 - lift, this.z + cx * back - sx * sway);
-    // drawn back, the air stays as clear around the boat as it was close to
-    P.U.uBack.value = this.finale ? 0 : Math.max(0, back - 14) * 0.85;
-    goal.set(this.x - sx * 14, 3.9 + this.floating * 1.9, this.z - cx * 14);
+    // what we're standing back from: the boat, or a cat a long way up
     this.eye ||= w.clone();
     this.eye.set(damp(this.eye.x, w.x, 5, dt), damp(this.eye.y, w.y, 5, dt), damp(this.eye.z, w.z, 5, dt));
+    const px = THREE.MathUtils.lerp(this.x, this.eye.x, f);
+    const pz = THREE.MathUtils.lerp(this.z, this.eye.z, f);
+    const py = Math.max(0, this.eye.y - 1.4) * f;
+    // come in closer rather than stand inside a hill, or behind one
+    this.pull = damp(this.pull ?? 1, this.wonders.behind(this.x + sx * back, this.z + cx * back) ? 1 : this.sight(sx * back, rise, cx * back, px, py, pz), 2.6, dt);
+    back *= this.pull;
+    const tall = this.wonders.ceiling(Math.max(py + 2.2 + (rise - 2.2) * this.pull, this.terrainAt(px + sx * back, pz + cx * back) + 1.6));
+    this.stand = damp(this.stand ?? tall, tall, 6, dt);
+    this.camera.position.set(px + sx * back + cx * sway, this.stand + sway * 0.5 - lift, pz + cx * back - sx * sway);
+    P.U.uInside.value = this.wonders.indoors > 0.35 ? Math.hypot(this.camera.position.x - this.x, this.camera.position.z - this.z) : 0;
+    // drawn back, the air stays as clear around the boat as it was close to
+    P.U.uBack.value = this.finale ? 0 : Math.max(0, back - 14) * 0.85;
+    goal.set(px - sx * 14, py + 3.9 + this.floating * 1.9 + this.awed * 2.2, pz - cx * 14);
     // look further towards the cat the higher it has climbed, and while looking around
     goal.lerp(this.eye, g * (0.5 + 0.35 * Math.min(1, Math.abs(this.turned) + Math.abs(this.raised) * 0.12 + Math.max(0, this.eye.y - 4) * 0.09)));
     this.camera.lookAt(goal);
@@ -1290,15 +1346,15 @@ export class Sea {
   }
 
   /** How much of the way back from the boat to the camera is clear, from 0.3 to 1. */
-  sight(bx, by, bz) {
+  sight(bx, by, bz, px = this.x, py = 0, pz = this.z) {
     const back = Math.hypot(bx, bz);
-    const near_ = this.terrain.filter((q) => Math.hypot(wrap(this.x - q.thing.x - (q.dx ?? 0)), wrap(this.z - q.thing.z - (q.dz ?? 0))) < q.reach * 1.5 + back);
+    const near_ = this.terrain.filter((q) => Math.hypot(wrap(px - q.thing.x - (q.dx ?? 0)), wrap(pz - q.thing.z - (q.dz ?? 0))) < q.reach * 1.5 + back);
     for (let k = 3; k <= 16; k++) {
       const u = k / 16;
-      const y = 2.2 + (by - 2.2) * u;
+      const y = py + 2.2 + (by - 2.2) * u;
       for (const q of near_) {
-        const x = wrap(this.x + bx * u - q.thing.x - (q.dx ?? 0));
-        const z = wrap(this.z + bz * u - q.thing.z - (q.dz ?? 0));
+        const x = wrap(px + bx * u - q.thing.x - (q.dx ?? 0));
+        const z = wrap(pz + bz * u - q.thing.z - (q.dz ?? 0));
         const h = y - q.thing.group.position.y;
         if (Math.hypot(x, z) < q.reach * 1.5 && (q.height(x, z) > h - 0.7 || q.block?.(x, h, z))) return Math.max(0.3, u - 0.09);
       }

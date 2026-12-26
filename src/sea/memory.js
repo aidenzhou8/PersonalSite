@@ -1,6 +1,6 @@
 // What the sea remembers about you between visits. Kept in this browser only.
 const KEY = "aiden-sea";
-const fresh = () => ({ read: [], heard: [], lit: false, friend: false, finished: false, ashore: false, sky: false });
+const fresh = () => ({ read: [], heard: [], lit: false, friend: false, finished: false, ashore: false, sky: false, awake: [] });
 
 export function recall() {
   try {
