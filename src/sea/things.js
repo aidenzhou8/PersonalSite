@@ -23,9 +23,12 @@ export class Pile {
     this.g = [];
     this.s = [];
     this.i = [];
+    this.earth = [];
   }
-  add(geo, matrix, color, { glow = 0, sway = 0 } = {}) {
+  /** `dab`: ground, painted in separate dabs of the brush when you're close to it. */
+  add(geo, matrix, color, { glow = 0, sway = 0, dab = false } = {}) {
     const base = this.p.length / 3;
+    const first = this.i.length;
     const pos = geo.attributes.position;
     const nor = geo.attributes.normal;
     const nm = new THREE.Matrix3().getNormalMatrix(matrix);
@@ -40,11 +43,12 @@ export class Pile {
       this.p.push(v.x, v.y, v.z);
       this.n.push(n.x, n.y, n.z);
       this.t.push(col.r, col.g, col.b);
-      this.g.push(glow);
+      this.g.push(dab ? -1 : glow); // nothing that glows is ground
       this.s.push(typeof sway === "function" ? sway(v) : sway);
     }
     if (geo.index) for (let k = 0; k < geo.index.count; k++) this.i.push(base + geo.index.array[k]);
     else for (let k = 0; k < pos.count; k++) this.i.push(base + k);
+    if (dab) this.earth.push({ base, count: pos.count, first, last: this.i.length });
     return this;
   }
   build() {
@@ -56,7 +60,113 @@ export class Pile {
     set("glow", this.g, 1);
     set("sway", this.s, 1);
     g.setIndex(this.i);
+    if (this.earth.length && Pile.dabs) {
+      const apart = new Int8Array(this.g.length * 4);
+      for (const q of this.earth) palette(this, q, apart);
+      g.setAttribute("apart", new THREE.BufferAttribute(apart, 4, true));
+    }
     return g;
+  }
+}
+
+Pile.dabs = true; // whether anyone will be painting them
+
+/**
+ * The two colours that meet around each point of the ground: how far apart they are, and where between
+ * them this point falls. Between corners a colour can only melt into the next; knowing both, the brush
+ * can lay down one or the other, with an edge. See FRAG in paint.js.
+ */
+function palette({ t, i }, { base, count, first, last }, apart) {
+  // who is next to whom: going round each triangle, everyone names the next
+  const start = new Uint32Array(count + 1);
+  for (let k = first; k < last; k++) start[i[k] - base + 1]++;
+  for (let k = 0; k < count; k++) start[k + 1] += start[k];
+  const next = new Uint32Array(last - first);
+  const at = start.slice();
+  for (let k = first; k < last; k += 3) {
+    const a = i[k] - base;
+    const b = i[k + 1] - base;
+    const c = i[k + 2] - base;
+    next[at[a]++] = b;
+    next[at[b]++] = c;
+    next[at[c]++] = a;
+  }
+  const spread = (from, size, times) => {
+    let a = from;
+    let b = new Float32Array(a.length);
+    for (let n = 0; n < times; n++) {
+      for (let v = 0, o = 0; v < count; v++, o += size) {
+        const e = start[v + 1];
+        for (let c = 0; c < size; c++) b[o + c] = a[o + c];
+        for (let k = start[v]; k < e; k++) {
+          const q = next[k] * size;
+          for (let c = 0; c < size; c++) b[o + c] += a[q + c];
+        }
+        const w = 1 / (e - start[v] + 1);
+        for (let c = 0; c < size; c++) b[o + c] *= w;
+      }
+      [a, b] = [b, a === from ? new Float32Array(a.length) : a];
+    }
+    return a;
+  };
+  const own = new Float32Array(count * 3);
+  for (let k = 0; k < own.length; k++) own[k] = t[base * 3 + k];
+  const mean = spread(own, 3, 6);
+  // the direction in which colour changes most around here
+  const vary = new Float32Array(count * 6);
+  for (let v = 0; v < count; v++) {
+    const r = own[v * 3] - mean[v * 3];
+    const g = own[v * 3 + 1] - mean[v * 3 + 1];
+    const b = own[v * 3 + 2] - mean[v * 3 + 2];
+    const o = v * 6;
+    vary[o] = r * r;
+    vary[o + 1] = g * g;
+    vary[o + 2] = b * b;
+    vary[o + 3] = r * g;
+    vary[o + 4] = r * b;
+    vary[o + 5] = g * b;
+  }
+  const wide = spread(vary, 6, 4);
+  const parts = new Float32Array(count * 8);
+  for (let v = 0; v < count; v++) {
+    const o = v * 6;
+    const rr = wide[o], gg = wide[o + 1], bb = wide[o + 2], rg = wide[o + 3], rb = wide[o + 4], gb = wide[o + 5];
+    let x = 1, y = 0.35, z = 0.5;
+    for (let n = 0; n < 5; n++) {
+      const p = rr * x + rg * y + rb * z;
+      const q = rg * x + gg * y + gb * z;
+      const s = rb * x + gb * y + bb * z;
+      const l = 1 / (Math.sqrt(p * p + q * q + s * s) || 1);
+      x = p * l;
+      y = q * l;
+      z = s * l;
+    }
+    const way = x + y * 0.35 + z * 0.5 < 0 ? -1 : 1;
+    const q = v * 3;
+    const s = ((own[q] - mean[q]) * x + (own[q + 1] - mean[q + 1]) * y + (own[q + 2] - mean[q + 2]) * z) * way;
+    const k = THREE.MathUtils.smoothstep(s / (Math.sqrt(rr + gg + bb) + 1e-4), -0.7, 0.7);
+    for (let c = 0; c < 3; c++) {
+      parts[v * 8 + c] = own[q + c] * k;
+      parts[v * 8 + 4 + c] = own[q + c] * (1 - k);
+    }
+    parts[v * 8 + 3] = k;
+    parts[v * 8 + 7] = 1 - k;
+  }
+  const both = spread(parts, 8, 4);
+  for (let v = 0; v < count; v++) {
+    const o = (base + v) * 4;
+    const q = v * 8;
+    if (both[q + 3] < 0.03 || both[q + 7] < 0.03) continue;
+    let far = 1e-5;
+    let s = 0;
+    for (let c = 0; c < 3; c++) {
+      const a = both[q + c] / both[q + 3];
+      const b = both[q + 4 + c] / both[q + 7];
+      far += (a - b) * (a - b);
+      s += (own[v * 3 + c] - (a + b) / 2) * (a - b);
+      apart[o + c] = Math.round(127 * (a - b));
+    }
+    apart[o + 3] = Math.round(127 * THREE.MathUtils.clamp(s / far, -1, 1));
   }
 }
 
@@ -476,6 +586,6 @@ export function stoneGeometry(h, seed) {
   p.add(rockGeometry({ r: 1.05, h, depth: 3, seed, dome: 5 }), M(), (col, v, n) => {
     col.copy(STONE).multiplyScalar(0.94 + 0.12 * Math.sin(v.y * 1.3 + seed * 30));
     if (v.y > 1 && n.y + Math.sin(v.x * 1.1) * Math.cos(v.z * 1.3) * 0.12 > 0.5) col.copy(MOSS[Math.floor(seed * 7) % 3]);
-  });
+  }, { dab: true });
   return p.build();
 }

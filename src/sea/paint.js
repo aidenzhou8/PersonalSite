@@ -41,6 +41,7 @@ export const U = {
   // how near each point of the sea is to a shore
   uShore: { value: null },
   uAloft: { value: 0 },
+  uFine: { value: 1 }, // whether there's time to paint what's close in separate dabs
   uBack: { value: 0 }, // how much further back than usual the camera is standing
 };
 
@@ -289,6 +290,9 @@ const DISTANCE = /* glsl */ `
 
 const VERT = /* glsl */ `
   attribute vec3 tint; attribute float glow; attribute float sway;
+  #ifdef STONE
+    attribute vec4 apart; varying vec4 vApart;
+  #endif
   uniform float uTime, uSwim;
   varying vec3 vP, vN, vC; varying float vG, vS;
   varying vec3 vLocal;
@@ -303,14 +307,38 @@ const VERT = /* glsl */ `
     float s = sin(uTime * 1.3 + wp.x * .35 + wp.z * .27) + .5 * sin(uTime * 2.3 + wp.x * .9);
     wp.x += s * sway * .16; wp.z += s * sway * .08;
     vP = wp.xyz; vN = mat3(modelMatrix) * normal; vC = tint; vG = glow; vS = sway;
+    #ifdef STONE
+      vApart = apart;
+    #endif
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
 const FRAG = /* glsl */ `
   ${COMMON} ${SKY} ${DISTANCE}
-  uniform float uLit, uGrain, uCloud, uInside;
+  uniform float uLit, uGrain, uCloud, uInside, uFine;
   varying vec3 vP, vN, vC, vLocal; varying float vG, vS;
+  #ifdef STONE
+    varying vec4 vApart;
+    // Close to, the ground is laid down in dabs of the brush: along the level, and down anything steep.
+    // Moves p to the middle of the dab it's in, so that a dab is all one colour in one light.
+    float dab(inout vec3 p, vec3 n, float by){
+      vec3 m = abs(n); bool flat_ = m.y > .62, side = m.x > m.z;
+      vec2 size = flat_ ? vec2(.66, .9) : vec2(1.05, .44);
+      vec2 u = (flat_ ? p.xz : vec2(side ? p.z : p.x, p.y)) * size;
+      vec2 q = u + (vec2(noise(u * 3.1), noise(u * 3.1 + 40.)) - .5) * .4 + (vec2(noise(u * 13.), noise(u * 13. + 9.)) - .5) * .06;
+      vec2 id = floor(q), mid = q; float least = 9., tone = .5;
+      for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){
+        vec2 c = id + vec2(float(i), float(j)); float h = hash(c + 3.);
+        c += .5 + (vec2(h, hash(c + 71.)) - .5) * .8;
+        vec2 to = q - c; float d = dot(to, to) + h * .16;
+        if(d < least){ least = d; mid = c; tone = h; }
+      }
+      vec2 go = (mid - q) / size * by;
+      if(flat_) p.xz += go; else { p.y += go.y; if(side) p.z += go.x; else p.x += go.x; }
+      return (tone - .5) * by;
+    }
+  #endif
   void main(){
     #ifdef STONE
       // rock seen from within: out of the way if it's in front of us, and dark if it isn't
@@ -322,21 +350,33 @@ const FRAG = /* glsl */ `
     #endif
     vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
     float x = dot(n, uKey) * .5 + .5;
-    float brush = fbm(vLocal.xz * .55 + vLocal.y * vec2(.31, .47)) - .5;
+    vec3 a = vC, p = vLocal;
+    float away = length(vP - cameraPosition), close = 1. - smoothstep(30., 110., away), by = 0.;
+    #ifdef STONE
+      float s = vApart.w, sw = fwidth(s);
+      by = clamp(-vG, 0., 1.) * uFine * (1. - smoothstep(26., 100., away));
+      if(by > .004){
+        float tone = dab(p, n, by);
+        x += tone * .09;
+        // of the two colours that meet here, this dab is one or the other
+        float rag = tone * .6 + (noise(vLocal.xz * 1.7 + vLocal.y * vec2(1.3, .9)) - .5) * .5;
+        a += vApart.rgb * (smoothstep(-.06 - sw, .06 + sw, s + rag) - .5 - clamp(s, -.5, .5)) * by * .9;
+        a *= 1. + tone * .055;
+      }
+    #endif
+    float brush = fbm(p.xz * .55 + p.y * vec2(.31, .47)) - .5;
     x += brush * .42;
-    vec3 a = vC;
-    float close = 1. - smoothstep(30., 110., length(vP - cameraPosition));
     // leaves are put down in dabs, so the light arrives on them in pieces
     float leafy = smoothstep(.02, .08, vS);
     x += leafy * close * (noise(vLocal.xz * 2.7 + vLocal.y * 2.3) - .5) * .5;
     #ifdef STONE
       float flat_ = smoothstep(.55, .8, n.y), steep = (1. - flat_) * (1. - leafy);
       // beds that were laid down flat and have since had time to bend, or the marks of rain
-      float bed = noise(vec2(vLocal.y * .5 + fbm(vLocal.xz * .06) * 3.4, 4. + dot(vLocal.xz, vec2(.09, .13))));
-      float run = noise(vec2(dot(vLocal.xz, vec2(.83, .61)) * 1.1 + vLocal.y * .04, vLocal.y * .06 + 9.));
-      float mark = mix(smoothstep(.34, .66, bed), smoothstep(.3, .7, run), uGrain);
+      float mark = uGrain < .5
+        ? smoothstep(.34, .66, noise(vec2(p.y * .5 + fbm(p.xz * .06) * 3.4, 4. + dot(p.xz, vec2(.09, .13)))))
+        : smoothstep(.3, .7, noise(vec2(dot(p.xz, vec2(.83, .61)) * 1.1 + p.y * .04, p.y * .06 + 9.)));
       a *= 1. + steep * (mark - .55) * mix(.17, .24, uGrain);
-      a *= 1. + flat_ * (1. - leafy) * close * (noise(vP.xz * vec2(1.9, 2.6) + noise(vP.xz * .4) * 3.) - .5) * .2;
+      a *= 1. + flat_ * (1. - leafy) * close * (noise(p.xz * vec2(1.9, 2.6) + noise(p.xz * .4) * 3.) - .5) * .2;
       a *= 1. - .2 * steep * smoothstep(.7, .25, vP.y);
     #endif
     a *= 1. + brush * .22;
@@ -346,9 +386,9 @@ const FRAG = /* glsl */ `
     // cloud lets the light through: its underside is only a little cooler than its top
     dark = mix(dark, a * mix(mix(uShade, uHor, .55), uLight, .34) * mix(1.12, 1.5, uNight), uCloud);
     vec3 lit = a * uLight * mix(1.06, .78, uNight);
-    float soft = uNight * .10 + uRain * .06;
-    vec3 k = mix(dark, mix(dark, lit, .56), smoothstep(.40 - soft, .49 + soft, x));
-    k = mix(k, lit, smoothstep(.66 - soft * .5, .74 + soft, x) * (1. - uRain * .45));
+    float soft = uNight * .10 + uRain * .06, edge = .035 * by;
+    vec3 k = mix(dark, mix(dark, lit, .56), smoothstep(.40 - soft + edge, .49 + soft - edge, x));
+    k = mix(k, lit, smoothstep(.66 - soft * .5 + edge, .74 + soft - edge, x) * (1. - uRain * .45));
     #ifdef SWIM
       vec2 sp = vLocal.zy * 1.5 + vLocal.x * .6;
       float star = smoothstep(.36, .0, length(fract(sp) - .5 - (hash(floor(sp)) - .5) * .5)) * step(.62, hash(floor(sp) + 3.));
@@ -359,7 +399,7 @@ const FRAG = /* glsl */ `
       float lap = vP.y - .1 - .07 * sin(uTime * 1.1 + (vP.x + vP.z) * .5) - .12 * noise(vP.xz * 1.6 + uTime * .3);
       k = mix(k, mix(uHor, uLight, .7), smoothstep(.13, .05, abs(lap)) * .6 * (1. - uAloft));
     #endif
-    float g = clamp(vG * uNight + uLit, 0., 1.);
+    float g = clamp(max(vG, 0.) * uNight + uLit, 0., 1.);
     k = mix(k, vec3(1., .82, .5), g);
     k = distant(k, vP);
     gl_FragColor = vec4(k, 1.);
@@ -824,20 +864,20 @@ export function paperMaterial() {
   return new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
-    uniforms: { tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 } },
+    uniforms: { tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 }, uTooth: { value: 1 } },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D tScene, tDepth; uniform vec2 uPixel; uniform float uScale; varying vec2 vUv;
+      uniform sampler2D tScene, tDepth; uniform vec2 uPixel; uniform float uScale, uTooth; varying vec2 vUv;
       float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
       vec3 best; float low, brush;
       void sector(vec2 uv, vec2 s){
         vec3 m = vec3(0.), q = vec3(0.);
-        for(int i=0;i<4;i++) for(int j=0;j<4;j++){
-          vec3 t = texture2D(tScene, uv + vec2(float(i), float(j)) * s * uPixel * uScale * brush).rgb;
+        for(int i=0;i<3;i++) for(int j=0;j<3;j++){
+          vec3 t = texture2D(tScene, uv + vec2(float(i), float(j)) * 1.5 * s * uPixel * uScale * brush).rgb;
           m += t; q += t*t;
         }
-        m /= 16.; q = abs(q/16. - m*m); float v = q.r + q.g + q.b;
+        m /= 9.; q = abs(q/9. - m*m); float v = q.r + q.g + q.b;
         if(v < low){ low = v; best = m; }
       }
       void main(){
@@ -851,6 +891,7 @@ export function paperMaterial() {
         low = 1e5; best = vec3(0.);
         sector(uv, vec2(1.,1.)); sector(uv, vec2(-1.,1.)); sector(uv, vec2(1.,-1.)); sector(uv, vec2(-1.,-1.));
         vec3 k = mix(best, texture2D(tScene, uv).rgb, .12);
+        px = vUv / uPixel / uTooth;
         float tooth = noise(px*.85)*.5 + noise(px*vec2(.22,.9))*.3 + hash(floor(px))*.2;
         k *= 1. + (tooth - .5) * .11;
         vec2 e = vUv - .5; k *= 1. - dot(e,e) * .22;

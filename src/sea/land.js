@@ -245,7 +245,7 @@ export function cavern(roof, inside, isle) {
     },
     (x, y, z) => den.within(x, z) > -3 && coast(x, z) > -0.3,
   );
-  roof.add(lid, M(), isle.color());
+  roof.add(lid, M(), isle.color(), { dab: true });
   const rock = [C("#33304f"), C("#4a3f63"), C("#2f6f78")];
   const paint = (col, v) => {
     const w = fbm(v.x * 0.35 + v.y * 0.2, v.z * 0.35 + v.y * 0.5, isle.seed + 70, 3);
@@ -366,7 +366,7 @@ export function lay(pile, isle, { rings, spokes, ...extra } = {}) {
   pile.add(g, M(), (col, v, n) => {
     paint(col, v, n);
     if (v.y > 1.3 && n.y > 0.72) tops.push(v.clone());
-  });
+  }, { dab: true });
   tops.ground = g;
   return tops;
 }
@@ -428,13 +428,14 @@ export function pillar(pile, { r, h, seed, lean = 0, dome = 0, land = "rose" }, 
     const x = v.x - at[0];
     const z = v.z - at[2];
     // stains run down it, and green hangs over the top
-    const run = fbm(Math.atan2(z, x) * 3.4 + 20, v.y * 0.05, s + 3, 3);
+    const round = 3.4 / (Math.hypot(x, z) || 1);
+    const run = fbm(x * round + 20, z * round + v.y * 0.05 + 9, s + 3, 3);
     col.copy(L.rock).lerp(L.dark, clamp((run - 0.36) * 2.6, 0, 1));
     const hang = v.y / h + (run - 0.5) * 0.9 + n.y * 0.5;
     if (v.y > 1.5 && (n.y > 0.42 || hang > lerp(1.28, 0.98, dome))) col.copy(L.grass).lerp(L.dry, clamp(run * 1.8 - 0.5, 0, 1));
     if (v.y < 0.6) col.lerp(L.dark, 0.5);
     if (v.y > h * 0.3 && n.y > lerp(0.6, 0.45, dome)) tops.push(v.clone());
-  });
+  }, { dab: true });
   tops.ground = g;
   return tops;
 }

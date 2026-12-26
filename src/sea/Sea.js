@@ -50,8 +50,12 @@ export class Sea {
 
     this.renderer = new THREE.WebGLRenderer({ powerPreference: "high-performance" });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-    this.ratio = this.best = Math.min(devicePixelRatio || 1, 1.5);
-    this.retries = 2;
+    // a phone has less to spare, and a smaller picture to spend it on
+    this.phone = matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600;
+    this.ratio = this.best = Math.min(devicePixelRatio || 1, this.phone ? 1.5 : 2);
+    this.patience = 15;
+    P.U.uFine.value = this.phone ? 0 : 1;
+    T.Pile.dabs = !this.phone;
     el.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -78,9 +82,22 @@ export class Sea {
 
     this.ripples = Array.from({ length: P.RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
     this.ripple = 0;
-    this.water = new Reflector(new THREE.PlaneGeometry(1500, 1500), { shader: P.waterShader, textureWidth: 1024, textureHeight: 640, multisample: 2 });
+    this.water = new Reflector(new THREE.PlaneGeometry(1500, 1500), { shader: P.waterShader, textureWidth: 1024, textureHeight: 640, multisample: 0 });
     Object.assign(this.water.material.uniforms, P.U, { uRipples: { value: this.ripples } });
     this.water.rotation.x = -Math.PI / 2;
+    // The reflection is made before the picture is begun. Left to itself it's made halfway through, and
+    // a picture this size takes time to put aside and take up again.
+    const mirror = this.water.onBeforeRender.bind(this.water);
+    this.water.onBeforeRender = () => {};
+    this.reflect = () => {
+      // the water breaks up what it reflects, so there's no need to paint that dab by dab
+      const fine = P.U.uFine.value;
+      P.U.uFine.value = 0;
+      this.camera.updateMatrixWorld();
+      this.water.updateMatrixWorld();
+      mirror(this.renderer, this.scene, this.camera);
+      P.U.uFine.value = fine;
+    };
     this.scene.add(this.water);
 
     this.makeLand();
@@ -160,7 +177,7 @@ export class Sea {
         const w = G.fbm(v.x * 0.2 + 30, v.y * 0.13 + v.z * 0.2, 5, 3);
         col.copy(L.rock).lerp(L.dark, THREE.MathUtils.clamp((w - 0.4) * 2.4, 0, 1));
         if (v.y > 7 && n.y + (w - 0.5) * 0.7 > 0.5) col.copy(L.grass).lerp(L.dry, THREE.MathUtils.clamp(w * 2 - 0.6, 0, 1));
-      });
+      }, { dab: true });
       for (const [x, y, size] of [[-5, 25, 1.5], [1.4, 26.1, 2], [6.4, 24.6, 1.2]]) G.TREES.pine(p, new THREE.Vector3(x, y, 0), size, rand);
       for (const [x, y] of [[-8.4, 22.6], [-2, 26], [4.2, 25.6], [9, 22]]) G.TREES.bush(p, new THREE.Vector3(x, y, 0.8), 0.8, rand, G.LEAVES.warm);
       t.group.add(this.mesh(p.build(), this.stone));
@@ -877,10 +894,13 @@ export class Sea {
     this.renderer.setSize(w, h);
     const W = Math.round(w * this.ratio);
     const H = Math.round(h * this.ratio);
+    this.target.samples = this.ratio > 1.7 ? 2 : 4; // pixels this small need less help with their edges
     this.target.setSize(W, H);
-    this.water.getRenderTarget().setSize(Math.round(W * 0.6), Math.round(H * 0.6));
+    const mirror = this.phone ? 0.6 : 0.8;
+    this.water.getRenderTarget().setSize(Math.round(W * mirror), Math.round(H * mirror));
     this.paper.uniforms.uPixel.value.set(1 / W, 1 / H);
-    this.paper.uniforms.uScale.value = Math.max(0.75, this.ratio * 0.85);
+    this.paper.uniforms.uScale.value = Math.max(0.62, this.ratio * 0.62);
+    this.paper.uniforms.uTooth.value = Math.max(0.75, this.ratio * 0.85);
     this.drifts.forEach((m) => (m.uniforms.uPx.value = H));
     this.camera.aspect = w / h;
     this.fov = this.camera.fov = w < h ? 62 : 48;
@@ -894,23 +914,26 @@ export class Sea {
     // if the machine is struggling, paint on smaller paper
     if (raw < 0.5) this.slow = damp(this.slow, raw > 0.022 ? 1 : 0, 0.6, raw);
     if (this.slow > 0.75 && this.ratio > 0.7 && this.time > 4) {
-      this.ratio = Math.max(0.7, this.ratio * 0.78);
+      // if it had only just been put back up, leave it longer before trying that again
+      this.patience = this.time - this.restored < 20 ? Math.min(240, this.patience * 2) : 15;
+      this.ratio = Math.max(0.7, this.ratio * 0.84);
       this.slow = 0;
-      this.dropped = this.time;
+      this.changed = this.time;
       this.resize();
     }
     // a passing hiccup shouldn't leave the picture soft for good
-    if (this.ratio < this.best && this.retries && this.slow < 0.05 && this.time - this.dropped > 20) {
-      this.retries--;
-      this.dropped = this.time;
-      this.ratio = Math.min(this.best, this.ratio / 0.78);
+    if (this.ratio < this.best && this.slow < 0.05 && this.time - this.changed > this.patience) {
+      this.changed = this.restored = this.time;
+      this.ratio = this.ratio / 0.84 > this.best * 0.97 ? this.best : this.ratio / 0.84;
       this.resize();
     }
+    if (!this.phone) P.U.uFine.value = damp(P.U.uFine.value, this.ratio > Math.min(1, this.best) * 0.9 ? 1 : 0, 1.2, Math.min(raw, 0.05));
     this.update(Math.min(raw, 0.05));
     this.render();
   }
 
   render() {
+    this.reflect();
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(this.scene, this.camera);
     this.renderer.setRenderTarget(null);
