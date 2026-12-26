@@ -614,7 +614,13 @@ export class Sea {
     b.read = true;
     b.armed = false;
     b.m.geometry = this.opened;
-    if (!this.memory.read.includes(b.id)) this.remember({ read: [...this.memory.read, b.id] });
+    if (!this.memory.read.includes(b.id)) {
+      this.remember({ read: [...this.memory.read, b.id] });
+      if (!this.memory.sky) {
+        this.fresh = b;
+        this.stars.hold(b.id);
+      }
+    }
     this.sound.chord([5, 7, 9]);
     this.on.letter?.(b.id);
   }
@@ -631,6 +637,11 @@ export class Sea {
   pause(v) {
     const was = this.paused;
     this.paused = v;
+    if (was && !v && this.fresh) {
+      this.stars.launch(this.fresh.m.getWorldPosition(new THREE.Vector3()), this.fresh.id);
+      this.fresh = null;
+      this.on.star?.(this.memory.read.length);
+    }
     // the last letter closed: see finale.js
     if (was && !v && !this.memory.finished && this.bottles.every((b) => b.read)) this.end();
     this.pointer = null;
@@ -711,7 +722,7 @@ export class Sea {
     this.cat.update(dt, this.going);
     this.moveCamera(dt);
     this.finale?.film(dt, goal);
-    this.stars.update(night);
+    this.stars.update(night, dt);
     if (this.sound.on) this.sound.tick(time, this.speed, night, this.score(), this.wx.rain);
   }
 

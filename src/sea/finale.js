@@ -11,6 +11,9 @@ const RISE = 36;
 const HOLD = 27;
 const FALL = 34;
 const TILT = 1.36;
+const STARS_AT = -0.2; // the constellation's bearing from north
+// each letter lights the star of the place it was found near
+const LETTER = { hello: "tree", work: "house", papers: "light", writing: "stairs", chess: "stones" };
 
 /** The drawing itself: once laid out on the sea, once hung in the night sky. */
 export class Stars {
@@ -22,13 +25,14 @@ export class Stars {
     const gap = (p, id) => Math.hypot(p.x - placeAt(id).x, p.z - placeAt(id).z);
     this.all = [...line.map((p) => ({ ...p, id: closest(p) })), ...marks.map((m) => ({ ...m, big: 1 }))];
     this.ground = this.build(1, 9.5, 80);
-    this.above = this.build(1.5, 5, 1);
+    this.above = this.build(1.5, 6.5, 1);
     this.above.m.uniforms.uDraw.value = 2;
     this.fade = sea.memory.sky ? 1 : 0;
-    this.heard = -1;
+    this.pop = {};
+    this.flights = [];
 
     // where in the sky it hangs: north, a little to the left of the moon
-    const az = -0.2;
+    const az = STARS_AT;
     const el = 0.265;
     this.dir = V(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
     const right = V(Math.cos(az), 0, Math.sin(az));
@@ -62,21 +66,85 @@ export class Stars {
     a.needsUpdate = true;
   }
 
-  update(night) {
+  /** Keep a star back until its light has arrived. */
+  hold(letter) {
+    this.pop[LETTER[letter]] = 0;
+  }
+
+  /** A light leaves an opened letter and goes up to become a star. */
+  launch(from, letter) {
+    const id = LETTER[letter];
+    this.pop[id] = 0;
+    const lights = Array.from({ length: 9 }, (_, k) => {
+      const s = this.sea.glowSprite(1, k ? "#ffb45e" : "#ffe2a8");
+      this.sea.scene.add(s);
+      return s;
+    });
+    this.flights.push({ id, from: from.clone(), lights, t: 0 });
+  }
+
+  fly(dt) {
     const { sea, above } = this;
-    const { heard, sky } = sea.memory;
-    // places you find later still light up
-    if (heard.length !== this.heard) {
-      this.heard = heard.length;
-      this.light(above, (id) => (heard.includes(id) ? 1 : DIM));
+    this.flights = this.flights.filter((f) => {
+      f.t += dt;
+      const star = this.all.find((p) => p.big && p.id === f.id);
+      const to = above.pts.localToWorld(V(star.x, 1.5, star.z));
+      f.lights.forEach((s, k) => {
+        const u = clamp((f.t - k * 0.07) / 4.2, 0, 1);
+        // straight up out of the bottle to begin with, then away
+        const away = u ** 5;
+        s.position.copy(f.from).lerp(to, away);
+        s.position.y += 13 * smoothstep(u, 0, 0.75) * (1 - away);
+        s.position.x += Math.sin(u * 9) * 0.8 * (1 - away);
+        s.scale.setScalar(s.position.distanceTo(sea.camera.position) * 0.085 * (1 - k * 0.09));
+        s.material.opacity = smoothstep(u, 0, 0.06) * (1 - smoothstep(u, 0.94, 1)) * (k ? 0.5 - k * 0.05 : 1);
+      });
+      if (f.t > 4 && !f.rung) {
+        f.rung = true;
+        this.pop[f.id] = 0.01;
+        sea.sound.chord([7, 9, 12], 0.09, 0.14);
+      }
+      if (f.t < 5) return true;
+      f.lights.forEach((s) => {
+        sea.scene.remove(s);
+        s.material.dispose();
+      });
+      return false;
+    });
+    for (const id in this.pop) if (this.pop[id] > 0) this.pop[id] += dt;
+  }
+
+  update(night, dt) {
+    const { sea, above } = this;
+    const { sky, read } = sea.memory;
+    const heard = sea.finale?.heard ?? sea.memory.heard;
+    // before the ending there's a star for each letter; after it, the whole drawing,
+    // where places you find later still light up
+    const whole = sky || (sea.finale && sea.finale.phase !== "hush");
+    const popping = Object.values(this.pop).some((p) => p < 2.5);
+    const key = `${whole}${heard}${read}`;
+    if (key !== this.key || popping || this.popped) {
+      this.key = key;
+      this.popped = popping;
+      if (whole) this.light(above, (id) => (heard.includes(id) ? 1 : DIM));
+      else {
+        const stars = read.map((id) => LETTER[id]);
+        // a new one arrives with a flare
+        const flare = (p) => (p === undefined ? 1 : p === 0 ? 0 : Math.min(1, p * 4) + 1.4 * Math.exp(-p * 2));
+        this.light(above, (id) => (stars.includes(id) ? flare(this.pop[id]) : 0), () => 0);
+      }
     }
-    if (!sea.finale) this.fade = sky ? 1 : 0;
+    if (!sea.finale) this.fade = sky || read.length ? 1 : 0;
     const wx = sea.wx;
-    const show = this.fade * smoothstep(night, 0.5, 0.95) * (1 - wx.rain) * (1 - wx.fog);
+    const dark = smoothstep(night, 0.5, 0.95);
+    // the letter stars are for steering by, so they can be made out by day as well
+    const show = this.fade * (whole ? dark : Math.max(0.75, dark)) * (1 - wx.rain) * (1 - wx.fog);
     above.m.uniforms.uShow.value = show;
     above.g.visible = show > 0.01;
     above.pts.position.set(-CENTRE.x, 0, -CENTRE.z);
     above.g.position.copy(sea.camera.position).addScaledVector(this.dir, 620);
+    above.g.updateMatrixWorld(true);
+    this.fly(dt);
   }
 }
 
@@ -280,7 +348,7 @@ export class Finale {
       sea.heading += turn;
       this.bank = damp(this.bank, clamp((turn / dt) * 0.7, -0.35, 0.35), 1.2, dt);
     }
-    this.pitch = damp(this.pitch, clamp(Math.atan2(climb, Math.max(run / dt, 9)), -0.36, 0.4), 1.3, dt);
+    this.pitch = damp(this.pitch, clamp(Math.atan2(climb, Math.max(run / dt, 9)), -0.2, 0.4), 1.3, dt);
     sea.x = p.x;
     sea.z = p.z;
     this.alt = y;
@@ -326,6 +394,11 @@ export class Finale {
     this.angle += (dt * 7.5) / Math.hypot(Math.sin(this.angle) * this.ring.x, Math.cos(this.angle) * this.ring.z);
     this.fly(this.onRing(this.angle), this.top + Math.sin(t * 0.7) * 0.5, dt);
     this.reveal = 0.5 + 0.5 * Math.min(1, t / 7);
+    // let go, and the view comes back round: from anywhere else the whale is out of the picture
+    if (!sea.pointer) {
+      this.look.yaw = damp(this.look.yaw, Math.PI * 2 * Math.round(this.look.yaw / (Math.PI * 2)), 0.6, dt);
+      this.look.up = damp(this.look.up, 0, 0.6, dt);
+    }
     this.glow(dt);
     // the line runs from place to place, a note for every few lights
     const m = sea.stars.ground.m.uniforms.uDraw;
@@ -352,7 +425,9 @@ export class Finale {
     // round to the south, then north over open water, to where the voyage began
     this.path = new THREE.CubicBezierCurve3(from, from.clone().addScaledVector(dir, 55), this.home.clone().add(V(0, 0, 150)), this.home.clone());
     this.start = { alt: this.alt, reveal: this.reveal, climb: this.climb };
-    this.look.yaw = near(this.look.yaw);
+    const turns = this.look.yaw - near(this.look.yaw); // forget whole turns, without spinning back through them
+    this.look.yaw -= turns;
+    this.seen.yaw -= turns;
     this.enter("fall");
   }
 
@@ -373,8 +448,8 @@ export class Finale {
     sea.stars.fade = Math.max(sea.stars.fade, smoothstep(u, 0.28, 0.5));
     if (u > 0.66 && !this.dawn) {
       this.dawn = true;
-      sea.hourRate = 0.02;
-      sea.hourGoal = sea.hour > 0.5 ? 1.235 : 0.235;
+      sea.hourRate = 0.025;
+      sea.hourGoal = sea.hour > 0.5 ? 1.29 : 0.29;
     }
     if (u < 1) return;
     sea.nudge(-1.6);
@@ -395,8 +470,8 @@ export class Finale {
     this.from = this.depth;
     this.guest = P.U.uGuest.value.w || (this.from > -5 ? 0.8 : 0);
     if (!this.dawn) {
-      sea.hourRate = 0.02;
-      sea.hourGoal = sea.hour > 0.3 ? 1.235 : 0.235;
+      sea.hourRate = 0.025;
+      sea.hourGoal = sea.hour > 0.3 ? 1.29 : 0.29;
     }
     sea.on.ending?.(false);
     this.enter("farewell");
@@ -456,15 +531,18 @@ export class Finale {
     this.pan = damp(this.pan ?? 0, clamp(near(want - this.yaw) * 0.9, -0.36, 0.36), 2, dt);
     this.yaw += this.pan * dt;
     if (r === 0) this.north = Math.PI * 2 * Math.round(this.yaw / (Math.PI * 2));
-    this.low = damp(this.low, this.phase === "call" || this.phase === "rise" ? 0.5 : 0.16, 0.7, dt);
+    this.low = damp(this.low, this.phase === "call" || this.phase === "rise" ? 0.5 : 0.13, 0.7, dt);
     // on the way down, look up: that's where the lights went
     this.gaze = damp(this.gaze ?? 0, this.phase === "fall" ? smoothstep(this.t, FALL * 0.3, FALL * 0.5) * (1 - smoothstep(this.t, FALL * 0.8, FALL)) : 0, 1.2, dt);
     // beside the whale, then so far off that it's a small thing going round a large one
     const focus = V(boat.x, boat.y + lerp(1.6, 0, smoothstep(c, 0, 0.3)), boat.z).lerp(this.centre.clone().setZ(this.centre.z + 15), r); // leaving room for words underneath
     const dive = Math.max(0, -this.pitch); // its tail comes up as its nose goes down: stay clear
-    const ride = lerp(13, 44, smoothstep(c, 0.02, 0.4)) + dive * 24;
+    const ride = lerp(13, 56, smoothstep(c, 0.02, 0.4)) + dive * 24;
     const dist = r > 0 ? Math.exp(lerp(Math.log(ride), Math.log(this.far), r)) : ride;
-    const yaw = lerp(this.yaw, this.north ?? 0, r) + this.seen.yaw;
+    let yaw = lerp(this.yaw, this.north ?? 0, r);
+    // the sky cat goes left of the middle, with the moon beside it, on any shape of screen
+    const across = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
+    yaw += near(-STARS_AT - Math.atan(across * 0.32) - yaw) * this.gaze + this.seen.yaw;
     const pitch = clamp(lerp(lerp(this.low, 0.86, smoothstep(c, 0.1, 0.6)), TILT, r) + this.seen.up * 0.06, 0.1, 1.5) + dive * 0.55 * (1 - r);
     const eye = V(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(dist).add(focus);
     eye.y = Math.max(eye.y, 1.6);
@@ -477,7 +555,18 @@ export class Finale {
       const d = off.length();
       if (d < 8) eye.copy(spine).addScaledVector(off.setY(off.y + 0.5).normalize(), 4 + d / 2);
     }
-    focus.y += this.gaze * dist * (0.36 + dive * 0.55);
+    // on the way up, hold the whale high in the picture so the places show beneath it
+    const lean = smoothstep(c, 0.12, 0.45) * (1 - r) * (1 - this.gaze);
+    if (lean > 0.001) {
+      const a = focus.clone().sub(eye);
+      const b = this.centre.clone().sub(eye);
+      const between = a.angleTo(b);
+      const half = (camera.fov * Math.PI) / 360;
+      const turn = Math.min(between * 0.6, Math.min(half, Math.atan(Math.tan(half) * camera.aspect)) * 0.5) * lean;
+      if (between > 0.01) focus.copy(eye).add(a.applyAxisAngle(a.clone().cross(b).normalize(), turn));
+    }
+    // on the way down, just above level: the cat low in the picture and the stars over it
+    focus.y = lerp(focus.y, eye.y + Math.hypot(focus.x - eye.x, focus.z - eye.z) * 0.035, this.gaze);
 
     if (w < 1) {
       // the ordinary view, turned by any looking about

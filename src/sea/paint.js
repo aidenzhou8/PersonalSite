@@ -48,6 +48,9 @@ function sample(t, key, out) {
   return typeof a === "number" ? a + (b - a) * f : out.copy(a).lerp(b, f);
 }
 
+// halfway between night and morning the colours would meet in grey, so first light has its own
+const FIRST = { uTop: c("#5a63a0"), uMid: c("#e08a96"), uHor: c("#ffb27a"), uLight: c("#ffd3a1"), uShade: c("#74609a") };
+
 const grey = new THREE.Color();
 function overcast(col, k) {
   const l = (col.r * 0.3 + col.g * 0.55 + col.b * 0.15) * 0.86;
@@ -62,6 +65,9 @@ export function setHour(t) {
   sample(t, "light", U.uLight.value);
   sample(t, "shade", U.uShade.value);
   U.uNight.value = sample(t, "night");
+  const h = ((t % 1) + 1) % 1;
+  const first = THREE.MathUtils.smoothstep(h, 0.07, 0.17) * (1 - THREE.MathUtils.smoothstep(h, 0.26, 0.42)) * 0.8;
+  for (const k in FIRST) U[k].value.lerp(FIRST[k], first);
   const wet = U.uRain.value;
   for (const k of ["uTop", "uMid", "uHor"]) overcast(U[k].value, wet * 0.62);
   overcast(U.uLight.value, wet * 0.5);

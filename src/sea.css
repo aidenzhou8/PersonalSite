@@ -61,6 +61,14 @@
   opacity: 0;
 }
 
+.meter {
+  position: absolute;
+  top: max(0.5rem, env(safe-area-inset-top));
+  left: 0.8rem;
+  font: 12px ui-monospace, monospace;
+  pointer-events: none;
+}
+
 .edge {
   position: absolute;
   bottom: max(1.4rem, env(safe-area-inset-bottom));
@@ -84,9 +92,12 @@
 .edge button:last-child {
   text-align: right;
 }
-.edge button:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
+/* on a touch screen, hover would stick after a tap */
+@media (hover: hover) {
+  .edge button:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
 }
 .sea :focus-visible,
 .letter :focus-visible {
@@ -118,6 +129,13 @@
   height: 2rem;
   background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
   cursor: grab;
+}
+/* a phone on its side: keep the slider off the boat */
+@media (max-height: 30rem) and (min-width: 34rem) {
+  .edge input {
+    width: 9rem;
+    margin-left: auto;
+  }
 }
 .edge input:active {
   cursor: grabbing;

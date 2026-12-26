@@ -3,6 +3,8 @@ import { Sea } from "./sea/Sea";
 import { LETTERS } from "./letters";
 import "./sea.css";
 
+const STARS = ["One star.", "Two stars.", "Three stars.", "Four stars."];
+const LEFT = ["", "One letter left.", "Two letters left.", "Three letters left.", "Four letters left."];
 const HOUR_NAMES = ["midnight", "dawn", "noon", "dusk"];
 
 function Letter({ letter, onOpen, onClose, onAgain, onEnding }) {
@@ -65,7 +67,10 @@ export default function App() {
     };
     try {
       s = new Sea(mount.current, {
-        letter: setOpen,
+        letter: (id) => {
+          setOpen(id);
+          setSailed(true); // the title makes way for the star
+        },
         sail: () => {
           setSailed(true);
           const n = s.memory.read.length;
@@ -79,6 +84,9 @@ export default function App() {
         },
         door: () => setWhisper(""),
         say,
+        star: (n) => {
+          if (n < LETTERS.length) setTimeout(() => say(`${STARS[n - 1]} ${LEFT[LETTERS.length - n]}`), 3800);
+        },
         ending: (on) => {
           setEnding(on);
           if (on) setSailed(true);
@@ -106,6 +114,29 @@ export default function App() {
       sea.current = null;
     };
   }, []);
+
+  // on the dev server, ?fps shows how smoothly it's running
+  const meter = useRef(null);
+  const metered = import.meta.env.DEV && new URLSearchParams(location.search).has("fps");
+  useEffect(() => {
+    if (!metered) return;
+    let id;
+    let last = performance.now();
+    let gaps = [];
+    const tick = (now) => {
+      gaps.push(now - last);
+      last = now;
+      if (gaps.reduce((a, b) => a + b, 0) > 1000) {
+        const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+        const s = sea.current;
+        meter.current.textContent = `${Math.round(1000 / mean)} fps, slowest ${Math.round(Math.max(...gaps))} ms, scale ${s?.ratio.toFixed(2)}, ${s?.finale ? `${s.finale.phase} ${s.finale.t.toFixed(0)}` : "sailing"}`;
+        gaps = [];
+      }
+      id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [metered]);
 
   useEffect(() => {
     sea.current?.pause(Boolean(open));
@@ -136,6 +167,7 @@ export default function App() {
   return (
     <main className="sea">
       <div ref={mount} className="canvas" />
+      {metered ? <output ref={meter} className="meter" /> : null}
       <header className={sailed ? "title away" : "title"}>
         <h1>Aiden Zhou</h1>
         <p>Hold anywhere to sail</p>
