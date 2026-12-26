@@ -7,20 +7,70 @@ const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = THREE.MathUtils.clamp;
 const SEAT = V(0, 0.5, 0.92);
+const REACH = 9; // how near land has to be for going ashore to be offered
 const GRAVITY = 19;
 const doubleSided = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 const turnOf = (o) => new THREE.Euler().setFromQuaternion(o.getWorldQuaternion(new THREE.Quaternion()), "YXZ").y;
+
+/**
+ * How high the ground is at any point. A route asks this a thousand times over, so the triangles are
+ * sorted into squares first, and only the few in the right square are looked at.
+ */
+function heights(geo) {
+  const p = geo.attributes.position.array;
+  const idx = geo.index?.array ?? Uint32Array.from({ length: p.length / 3 }, (_, k) => k);
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  const { min, max } = geo.boundingBox;
+  const N = 80;
+  const sx = N / (max.x - min.x || 1);
+  const sz = N / (max.z - min.z || 1);
+  const cell = (v, from, s) => clamp(Math.floor((v - from) * s), 0, N - 1);
+  const start = new Uint32Array(N * N + 1);
+  const each = (f) => {
+    for (let k = 0; k < idx.length; k += 3) {
+      const a = idx[k] * 3;
+      const b = idx[k + 1] * 3;
+      const c = idx[k + 2] * 3;
+      const x1 = cell(Math.max(p[a], p[b], p[c]), min.x, sx);
+      const z1 = cell(Math.max(p[a + 2], p[b + 2], p[c + 2]), min.z, sz);
+      const x0 = cell(Math.min(p[a], p[b], p[c]), min.x, sx);
+      for (let z = cell(Math.min(p[a + 2], p[b + 2], p[c + 2]), min.z, sz); z <= z1; z++) for (let x = x0; x <= x1; x++) f(z * N + x, k);
+    }
+  };
+  each((q) => start[q + 1]++);
+  for (let q = 0; q < N * N; q++) start[q + 1] += start[q];
+  const at = start.slice();
+  const tri = new Uint32Array(start[N * N]);
+  each((q, k) => (tri[at[q]++] = k));
+  return (x, z) => {
+    let top = -9;
+    if (x < min.x || x > max.x || z < min.z || z > max.z) return top;
+    const q = cell(z, min.z, sz) * N + cell(x, min.x, sx);
+    for (let n = start[q]; n < start[q + 1]; n++) {
+      const a = idx[tri[n]] * 3;
+      const b = idx[tri[n] + 1] * 3;
+      const c = idx[tri[n] + 2] * 3;
+      const d = (p[b + 2] - p[c + 2]) * (p[a] - p[c]) + (p[c] - p[b]) * (p[a + 2] - p[c + 2]);
+      if (Math.abs(d) < 1e-9) continue;
+      const u = ((p[b + 2] - p[c + 2]) * (x - p[c]) + (p[c] - p[b]) * (z - p[c + 2])) / d;
+      const v = ((p[c + 2] - p[a + 2]) * (x - p[c]) + (p[a] - p[c]) * (z - p[c + 2])) / d;
+      if (u < -1e-5 || v < -1e-5 || u + v > 1.00001) continue;
+      top = Math.max(top, u * p[a + 1] + v * p[b + 1] + (1 - u - v) * p[c + 1]);
+    }
+    return top;
+  };
+}
 
 /** Lets a route feel for the ground under it, in the island's own coordinates. */
 export function feeler(geo) {
   const mesh = new THREE.Mesh(geo, doubleSided);
   const ray = new THREE.Raycaster();
-  const down = V(0, -1, 0);
   const cast = (from, dir) => {
     ray.set(from, dir);
     return ray.intersectObject(mesh)[0]?.point ?? null;
   };
-  return { cast, y: (x, z) => cast(V(x, 90, z), down)?.y ?? -9 };
+  let map = null;
+  return { cast, y: (x, z) => (map ??= heights(geo))(x, z) };
 }
 
 /**
@@ -55,6 +105,9 @@ export class Cat {
     this.world = V();
     this.queue = [];
     this.act = null;
+    this.offer = null; // the piece of land there's a way onto from here
+    this.landing = null; // the one we're drawing in to
+    this.asked = 0;
   }
 
   get ashore() {
@@ -77,23 +130,61 @@ export class Cat {
     this.g.position.copy(this.at);
   }
 
-  shoreNear() {
+  /** How far off a piece of land is, and which way. */
+  gapTo(s) {
+    const { sea } = this;
+    const x = sea.wrap(s.thing.x + s.dx - sea.x);
+    const z = sea.wrap(s.thing.z + s.dz - sea.z);
+    const d = Math.hypot(x, z) || 1;
+    return { gap: d - s.r, x: x / d, z: z / d };
+  }
+
+  shoreNear(reach = 5) {
     const { sea } = this;
     let best = null;
-    let gap = 5;
+    let gap = reach;
     for (const s of sea.solids) {
       if (!s.thing.shore || s.thing.lift * sea.floating > 1) continue;
-      const d = Math.hypot(sea.wrap(sea.x - s.thing.x - s.dx), sea.wrap(sea.z - s.thing.z - s.dz)) - s.r;
-      if (d < gap) [gap, best] = [d, s.thing];
+      const d = this.gapTo(s).gap;
+      if (d < gap) [gap, best] = [d, s];
     }
     return best;
   }
 
-  leave(thing) {
+  /** From here, or nothing if it's all cliff on this side. */
+  wayOnto(thing) {
     thing.group.updateWorldMatrix(true, false);
-    const boat = thing.group.worldToLocal(this.sea.boat.getWorldPosition(V()));
-    const path = thing.shore.route(boat);
-    if (!path?.length) return;
+    const path = thing.shore.route(thing.group.worldToLocal(this.sea.boat.getWorldPosition(V())));
+    return path?.length ? path : null;
+  }
+
+  /** Whether going ashore can be offered. Asked a few times a second, which is often enough. */
+  look(dt) {
+    const { sea } = this;
+    this.asked -= dt;
+    if (this.asked > 0) return;
+    this.asked = 0.2;
+    const free = this.state === "aboard" && !this.landing && !sea.finale && !sea.paused && sea.moved;
+    const s = free ? this.shoreNear(this.offer ? REACH + 1.5 : REACH) : null;
+    const offer = s && this.wayOnto(s.thing) ? s : null;
+    if (Boolean(offer) !== Boolean(this.offer)) sea.on.land?.(Boolean(offer));
+    this.offer = offer;
+  }
+
+  /** Go ashore now, without waiting to be at rest: the boat draws in alongside, and the cat is off. */
+  land() {
+    const { sea } = this;
+    if (!this.offer || this.state !== "aboard" || sea.paused || sea.finale) return;
+    this.landing = { s: this.offer, t: 0 };
+    this.asked = 0;
+    // whatever was being held down to sail is let go of
+    sea.keys.clear();
+    sea.pointer = null;
+  }
+
+  leave(thing) {
+    const path = this.wayOnto(thing);
+    if (!path) return;
     path[0].into = thing.group;
     this.thing = thing;
     this.queue = path;
@@ -311,10 +402,19 @@ export class Cat {
     if (this.state === "aboard") {
       const resting = !going && Math.abs(sea.speed) < 1.6 && !sea.paused;
       this.idle = resting ? this.idle + dt : Math.min(this.idle, 0);
-      if (this.idle > 0.9) {
+      const { landing } = this;
+      if (landing) {
+        landing.t += dt;
+        const { gap } = this.gapTo(landing.s);
+        if (going || gap > REACH + 4) this.landing = null; // changed your mind
+        else if ((gap < 4 && Math.abs(sea.speed) < 2.4) || landing.t > 3) {
+          this.landing = null;
+          this.leave(landing.s.thing);
+        }
+      } else if (this.idle > 0.9) {
         this.idle = 0;
         const shore = this.shoreNear();
-        if (shore && !sea.finale) this.leave(shore);
+        if (shore && !sea.finale) this.leave(shore.thing);
       }
       this.at.copy(SEAT);
       if (this.state === "aboard") this.face(0, dt);
@@ -326,6 +426,8 @@ export class Cat {
         else this.thing.shore.stay?.(this, dt);
       } else this.step(dt);
     }
+
+    this.look(dt);
 
     // what the body is doing, eased so one thing flows into the next
     const j = this.act?.kind === "jump" ? this.act : null;

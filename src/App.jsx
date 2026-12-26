@@ -55,6 +55,7 @@ export default function App() {
   const [sailed, setSailed] = useState(false);
   const [whisper, setWhisper] = useState("");
   const [ending, setEnding] = useState(false);
+  const [land, setLand] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -76,7 +77,7 @@ export default function App() {
           const n = s.memory.read.length;
           if (n < LETTERS.length) setTimeout(() => say(n ? "Welcome back. The cat remembers you." : "The cat knows where the letters are."), 2500);
         },
-        near: () => say("Rest here a moment and the cat will go ashore."),
+        land: setLand,
         ashore: () => {
           const zoom = matchMedia("(pointer: coarse)").matches ? "pinch" : "scroll";
           if (!s.memory.zoomed) say(`Drag to look around, ${zoom} to stand further back.`);
@@ -177,6 +178,16 @@ export default function App() {
       <p className={whisper ? "whisper" : "whisper away"} role="status">
         {whisper}
       </p>
+      <button
+        type="button"
+        className={land ? "land" : "land away"}
+        onClick={(e) => {
+          e.currentTarget.blur(); // or the keys would go on belonging to it
+          sea.current?.cat.land();
+        }}
+      >
+        Go ashore
+      </button>
       <div className={ending ? "edge quiet" : "edge"}>
         <button type="button" onClick={() => setOpen("hello")}>
           Letters

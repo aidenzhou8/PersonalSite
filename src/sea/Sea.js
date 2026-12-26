@@ -183,11 +183,13 @@ export class Sea {
       t.group.add(this.mesh(p.build(), this.stone));
       this.marks.arch = t;
       const feel = feeler(T.archGeometry(1.7));
+      const up = {};
       t.shore = {
         // up the outside of the nearer leg, then a nap under the trees
         route: (boat) => {
-          const path = [];
           const side = Math.sign(boat.x) || 1;
+          if (up[side]) return up[side].map((q) => ({ ...q }));
+          const path = (up[side] = []);
           for (let k = 0; k <= 40; k++) {
             const a = 0.1 + (k / 40) * (Math.PI / 2 - 0.1);
             const n = new THREE.Vector3(Math.cos(a) * side, Math.sin(a), 0);
@@ -195,7 +197,7 @@ export class Sea {
             const hit = feel.cast(c.clone().addScaledVector(n, 12), n.clone().negate());
             if (hit) path.push({ p: hit.setZ(0).addScaledVector(n, 0.06), leap: !path.length, climb: true });
           }
-          return path;
+          return path.map((q) => ({ ...q }));
         },
         arrive: (cat) => (cat.pose = "nap"),
         above: 7,
@@ -766,7 +768,8 @@ export class Sea {
     });
     add(window, "keydown", (e) => {
       if (e.target.closest?.("input, a, button, dialog") || e.metaKey || e.ctrlKey) return;
-      this.keys.add(e.code);
+      if (!e.repeat) this.keys.add(e.code);
+      if (e.code === "Enter") this.cat.land();
       if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
       if (e.code === "Space" && !e.repeat) this.tap(0.12, -0.45);
     });
@@ -1048,11 +1051,19 @@ export class Sea {
         this.on.sail?.();
       }
     }
-    this.speed = damp(this.speed, go * 11, go ? 0.9 : 0.55, dt);
+    const dock = go ? null : this.cat.landing;
+    this.speed = damp(this.speed, go * 11, go ? 0.9 : dock ? 2.6 : 0.55, dt);
     this.turn = damp(this.turn || 0, turn * 0.85, 2.4, dt);
     this.heading += this.turn * dt;
     this.x -= Math.sin(this.heading) * this.speed * dt;
     this.z -= Math.cos(this.heading) * this.speed * dt;
+    if (dock) {
+      // draw in alongside
+      const { gap, x, z } = this.cat.gapTo(dock.s);
+      this.drawn = damp(this.drawn ?? 0, THREE.MathUtils.clamp((gap - 3) * 2.2, 0, 5.5), 4, dt);
+      this.x += x * this.drawn * dt;
+      this.z += z * this.drawn * dt;
+    } else this.drawn = 0;
 
     const alt = this.finale?.alt ?? 0;
     if (this.afloat < 0.25 && alt < 0.5)
@@ -1095,10 +1106,6 @@ export class Sea {
       if (d < 3.4 && q.armed && !q.read && !this.paused && !this.away) this.open(q);
     }
     this.going = go !== 0;
-    if (!this.memory.ashore && this.moved && !this.hinted && this.cat.shoreNear()) {
-      this.hinted = true;
-      this.on.near?.();
-    }
     this.boatGlow.material.opacity = P.U.uNight.value * 0.42;
   }
 

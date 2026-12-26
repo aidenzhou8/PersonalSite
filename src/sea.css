@@ -61,6 +61,51 @@
   opacity: 0;
 }
 
+/* a slip of the same paper as the letters */
+.land {
+  position: absolute;
+  bottom: calc(max(1.4rem, env(safe-area-inset-bottom)) + 3.4rem);
+  left: 50%;
+  padding: 0.6rem 1.5rem 0.65rem;
+  border-radius: 2px;
+  font-size: 1.15rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 6px 22px rgb(35 20 60 / 0.3);
+  transform: translateX(-50%);
+  transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s;
+}
+.land.away {
+  visibility: hidden;
+  transform: translate(-50%, 0.6rem);
+  transition: opacity 0.35s ease, transform 0.35s ease, visibility 0s 0.35s;
+}
+@media (hover: hover) {
+  .land:hover {
+    color: var(--red);
+  }
+}
+/* words make room for it */
+.sea:has(.land:not(.away)) .whisper {
+  bottom: 8.6rem;
+}
+/* on a wide screen the boat sits lower, and there's room beside it */
+@media (min-width: 60rem) and (min-height: 30.01rem) {
+  .land {
+    bottom: 8.4rem;
+    left: calc(50% + 8.5rem);
+    transform: none;
+  }
+  .land.away {
+    transform: translateY(0.6rem);
+  }
+  .sea:has(.land:not(.away)) .whisper {
+    bottom: 5.5rem;
+  }
+}
+
 .meter {
   position: absolute;
   top: max(0.5rem, env(safe-area-inset-top));
@@ -135,6 +180,15 @@
   .edge input {
     width: 9rem;
     margin-left: auto;
+  }
+  .land,
+  .land.away {
+    bottom: max(1.2rem, env(safe-area-inset-bottom));
+    left: 8.2rem;
+    transform: none;
+  }
+  .sea:has(.land:not(.away)) .whisper {
+    bottom: 5.5rem;
   }
 }
 .edge input:active {
@@ -249,5 +303,8 @@
 @media (prefers-reduced-motion: reduce) {
   .letter {
     animation: none;
+  }
+  .land.away {
+    transform: translateX(-50%);
   }
 }
