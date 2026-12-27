@@ -99,6 +99,16 @@ export function setHour(t) {
   U.uKey.value.set(src.x * 2 + 0.25, Math.max(src.y, 0) + 0.5, 0.35).normalize();
 }
 
+/** For anything see-through: laid over the picture without touching its alpha, which is spoken for. */
+const OVER = {
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.CustomBlending,
+  blendSrc: THREE.SrcAlphaFactor,
+  blendDst: THREE.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: THREE.ZeroFactor,
+  blendDstAlpha: THREE.OneFactor,
+};
 const COMMON = /* glsl */ `
   uniform float uTime, uNight, uRain, uFog, uAurora, uBow, uStill, uAloft, uBack, uInk;
   uniform vec3 uTop, uMid, uHor, uLight, uShade, uSun, uMoon, uKey;
@@ -313,12 +323,12 @@ const DISTANCE = /* glsl */ `
 `;
 
 const VERT = /* glsl */ `
-  attribute vec3 tint; attribute float glow; attribute float sway;
+  attribute vec3 tint; attribute float glow; attribute float sway; attribute vec2 brush;
   #ifdef STONE
     attribute vec4 apart; varying vec4 vApart;
   #endif
   uniform float uTime, uSwim;
-  varying vec3 vP, vN, vC; varying float vG, vS;
+  varying vec3 vP, vN, vC; varying float vG, vS; varying vec2 vB;
   varying vec3 vLocal;
   void main(){
     vec3 p = position;
@@ -330,7 +340,7 @@ const VERT = /* glsl */ `
     vec4 wp = modelMatrix * vec4(p, 1.);
     float s = sin(uTime * 1.3 + wp.x * .35 + wp.z * .27) + .5 * sin(uTime * 2.3 + wp.x * .9);
     wp.x += s * sway * .16; wp.z += s * sway * .08;
-    vP = wp.xyz; vN = mat3(modelMatrix) * normal; vC = tint; vG = glow; vS = sway;
+    vP = wp.xyz; vN = mat3(modelMatrix) * normal; vC = tint; vG = glow; vS = sway; vB = brush;
     #ifdef STONE
       vApart = apart;
     #endif
@@ -341,7 +351,7 @@ const VERT = /* glsl */ `
 const FRAG = /* glsl */ `
   ${COMMON} ${SKY} ${DISTANCE}
   uniform float uLit, uGrain, uCloud, uInside, uFine;
-  varying vec3 vP, vN, vC, vLocal; varying float vG, vS;
+  varying vec3 vP, vN, vC, vLocal; varying float vG, vS; varying vec2 vB;
   #ifdef STONE
     varying vec4 vApart;
     // Close to, the ground is laid down in dabs of the brush: along the level, and down anything steep.
@@ -363,6 +373,17 @@ const FRAG = /* glsl */ `
       return (tone - .5) * by;
     }
   #endif
+  // Strokes pulled down a rock face by a brush that's running dry: long the way the rock falls, narrow
+  // across it, and each with a beginning and an end. wide: how many to a metre.
+  float pulled(float across, float down, float wide){
+    float u = across * wide + (noise(vec2(across * .3, down * .09)) - .5) * 1.5 * wide;
+    float row = floor(u), f = fract(u) - .5;
+    float at_ = down * .085 + hash(vec2(row, 3.)) * 40.;
+    float body = smoothstep(.42, .66, noise(vec2(at_ * 1.6, row * 7.1)));
+    float edge = .10 + .34 * body, aa = fwidth(u) * .8;
+    float hair = noise(vec2(u * 9., down * .5 + row * 5.));
+    return body * smoothstep(edge + aa, edge - .16 - aa, abs(f)) * smoothstep(.12, .52, hair + body * .3) * smoothstep(1.2, .4, aa);
+  }
   void main(){
     #ifdef STONE
       // rock seen from within: out of the way if it's in front of us, and dark if it isn't
@@ -378,7 +399,8 @@ const FRAG = /* glsl */ `
     float away = length(vP - cameraPosition), close = 1. - smoothstep(30., 110., away), by = 0.;
     #ifdef STONE
       float s = vApart.w, sw = fwidth(s);
-      by = clamp(-vG, 0., 1.) * uFine * (1. - smoothstep(26., 100., away));
+      float earth = clamp(-vG, 0., 1.) * uInk;
+      by = clamp(-vG, 0., 1.) * uFine * (1. - smoothstep(26., 100., away)) * (1. - uInk);
       if(by > .004){
         float tone = dab(p, n, by);
         x += tone * .09;
@@ -389,7 +411,11 @@ const FRAG = /* glsl */ `
       }
     #endif
     float brush = fbm(p.xz * .55 + p.y * vec2(.31, .47)) - .5;
-    x += brush * .42;
+    #ifdef STONE
+      x += brush * .42 * (1. - earth * .55);
+    #else
+      x += brush * .42;
+    #endif
     // leaves are put down in dabs, so the light arrives on them in pieces
     float leafy = smoothstep(.02, .08, vS);
     x += leafy * close * (noise(vLocal.xz * 2.7 + vLocal.y * 2.3) - .5) * .5;
@@ -399,25 +425,39 @@ const FRAG = /* glsl */ `
       float mark = uGrain < .5
         ? smoothstep(.34, .66, noise(vec2(p.y * .5 + fbm(p.xz * .06) * 3.4, 4. + dot(p.xz, vec2(.09, .13)))))
         : smoothstep(.3, .7, noise(vec2(dot(p.xz, vec2(.83, .61)) * 1.1 + p.y * .04, p.y * .06 + 9.)));
-      a *= 1. + steep * (mark - .55) * mix(.17, .24, uGrain);
+      a *= 1. + steep * (mark - .55) * mix(.17, .24, uGrain) * (1. - earth);
       a *= 1. + flat_ * (1. - leafy) * close * (noise(p.xz * vec2(1.9, 2.6) + noise(p.xz * .4) * 3.) - .5) * .2;
       a *= 1. - .2 * steep * smoothstep(.7, .25, vP.y);
     #endif
     a *= 1. + brush * .22;
     if(uInk > 0.){
-      // everything is ink but red things, blossom, and trees (not bushes) that have turned
-      float l = dot(a, vec3(.3, .55, .15));
-      float loud = mix(smoothstep(.17, .30, a.r - max(a.g, a.b)), max(smoothstep(.50, .58, a.b / a.r), smoothstep(.2, .3, vS)) * smoothstep(.02, .10, a.r - a.g), leafy);
-      // pines are the blackest thing on the page
-      l *= mix(.62, 1., smoothstep(.34, .70, l)) * mix(1., .24 + .60 * smoothstep(.40, .85, x), leafy);
-      a = mix(a, mix(mix(vec3(l) * vec3(1.03, 1., .95), a, .16), mix(vec3(dot(a, vec3(.3, .55, .15))), a, 1.18), loud), uInk);
-      keep = max(loud, leafy * .55) * uInk;
+      // everything is ink but red things, blossom, and leaves that have turned
+      float l = dot(a, vec3(.3, .55, .15)), mine = step(vB.y, -.9);
+      float loud = mix(smoothstep(.17, .30, a.r - max(a.g, a.b)), max(vB.x, 0.), mine);
+      vec3 ink = vec3(l * mix(.62, 1., smoothstep(.34, .70, l)));
+      // a leaf is one touch of the brush, wet or dry
+      ink = mix(ink, vec3(.05 + .66 * smoothstep(.26, .80, l)), mine * step(.02, vS));
+      ink *= 1. + min(vB.x, 0.) * .7;
       #ifdef STONE
-        // strokes that say which way the rock falls, pulled down it with a dry brush, mostly in the shade
-        float pull = noise(vec2(dot(p.xz, vec2(.83, .61)) * 1.7 + p.y * .22, p.y * .3 + noise(p.xz * .8) * 2.));
-        pull = uInk * steep * smoothstep(.54, .70, pull) * smoothstep(.95, .42, x) * (.55 + .8 * noise(vLocal.xz * 5. + vLocal.y * vec2(6., 7.)));
-        a *= 1. - pull * .62;
-        keep = max(keep, pull * .6);
+        // the ground is hardly touched: one pale wash, wetter in the hollows, and bare on top
+        float pool = fbm(p.xz * .075 + p.y * .05 + 20.);
+        float land = mix(mix(.70, .86, smoothstep(.30, .62, pool)), mix(.52, .74, smoothstep(.28, .64, pool)), steep);
+        ink = mix(ink, vec3(land + (l - .6) * .22), earth);
+      #endif
+      ink *= vec3(1.03, 1., .95);
+      a = mix(a, mix(mix(ink, a, .12), mix(vec3(dot(a, vec3(.3, .55, .15))), a, 1.18), loud), uInk);
+      keep = max(loud, mine * .5) * uInk;
+      #ifdef STONE
+        if(earth > .01 && steep > .01){
+          // which way the rock faces decides which way is across it
+          vec3 m = abs(n); float turn = smoothstep(-.14, .14, m.x - m.z);
+          float shy = smoothstep(.86, .40, x) * .8 + .2, far = smoothstep(120., 40., away);
+          float big = mix(pulled(p.x, p.y, .55), pulled(p.z + 31., p.y, .55), turn);
+          float thin = mix(pulled(p.x + 9., p.y * 1.7, 1.5), pulled(p.z + 57., p.y * 1.7, 1.5), turn);
+          float pull = max(big, thin * .75 * smoothstep(75., 25., away)) * steep * shy * earth * mix(.55, 1., far);
+          a *= 1. - pull * .66;
+          keep = max(keep, pull * .5);
+        }
       #endif
     }
     // moonlight is softer: shadows borrow blue from the sea, edges melt
@@ -427,6 +467,9 @@ const FRAG = /* glsl */ `
     dark = mix(dark, a * mix(mix(uShade, uHor, .55), uLight, .34) * mix(1.12, 1.5, uNight), uCloud);
     vec3 lit = a * uLight * mix(1.06, .78, uNight);
     float soft = uNight * .10 + uRain * .06, edge = .035 * by;
+    #ifdef STONE
+      soft += earth * .11;
+    #endif
     vec3 k = mix(dark, mix(dark, lit, .56), smoothstep(.40 - soft + edge, .49 + soft - edge, x));
     k = mix(k, lit, smoothstep(.66 - soft * .5 + edge, .74 + soft - edge, x) * (1. - uRain * .45));
     #ifdef SWIM
@@ -444,7 +487,8 @@ const FRAG = /* glsl */ `
     float g = clamp(max(vG, 0.) * uNight + uLit, 0., 1.);
     k = mix(k, vec3(1., .82, .5), g);
     k = distant(k, vP);
-    gl_FragColor = vec4(k, 1.);
+    // how much of an outline it's to be given: see paperMaterial
+    gl_FragColor = vec4(k, clamp(1. + vB.y, 0., 1.));
   }
 `;
 
@@ -541,11 +585,20 @@ export const waterShader = {
       k = mix(k, uLight, smoothstep(.75, .79, s) * near * (1. - uStill) * .20 * (1. - uNight * .6) * (1. - uRain) * (1. - uInk * .5));
       k = mix(k, deep, smoothstep(.24, .19, s) * near * .22 * (1. - uStill) * (1. - uInk * .7));
       if(uInk > 0.){
-        // and the swell by a line here and there
-        float w = noise(p * vec2(.16, .2) + g * .6 + uTime * .03), sw = fwidth(w);
-        float few = smoothstep(.56, .74, noise(p * .11 + 50. - uTime * .02));
-        float line = smoothstep(.006 + sw * 1.4, sw * .3, abs(fract(w * 5.) - .5) / 5.);
-        k = mix(k, uShade, uInk * line * few * smoothstep(75., 12., dist) * .42 * (1. - uStill) * (.4 + .6 * noise(p * 2.3)));
+        // and the swell by a line here and there, all of them going the same way
+        vec2 f = vec2(p.x * .94 + p.y * .34, p.y * .94 - p.x * .34);
+        float bend = noise(f * vec2(.05, .07) + uTime * .02) * 5. + noise(f * vec2(.17, .12) - uTime * .03) * 1.3;
+        float lines = 0.;
+        for(int i=0;i<2;i++){
+          float n = float(i), u = (f.y + bend) * mix(.42, .85, n) + n * 7.;
+          float row = floor(u), h = hash(vec2(row, n + 5.));
+          float at_ = f.x * mix(.055, .10, n) + h * 60. + uTime * (.012 + h * .014);
+          float body = smoothstep(.60, .84, noise(vec2(at_, row * 3.7)));
+          float off = abs(fract(u) - .5 - (h - .5) * .5), aa = fwidth(u);
+          float wide = mix(.012, .055, body) * mix(1., 1.5, n);
+          lines = max(lines, body * smoothstep(wide + aa, wide - aa * .4, off) * smoothstep(.5, .12, aa) * (.55 + .45 * noise(vec2(f.x * 1.6, row))));
+        }
+        k = mix(k, mix(uShade, uLight, uNight * .35), uInk * lines * smoothstep(85., 14., dist) * .5 * (1. - uStill) * (1. - .7 * smoothstep(.05, .3, shore)));
       }
       // the road of light
       vec3 src = uNight > .5 ? uMoon : uSun;
@@ -614,8 +667,7 @@ export function lightsMaterial(size, bias) {
 export function rainMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: U,
-    transparent: true,
-    depthWrite: false,
+    ...OVER,
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       attribute vec3 seed; uniform float uTime, uRain; varying float vA;
@@ -658,8 +710,7 @@ export function elsewhereMaterial() {
 export function driftMaterial({ color, rise = false, size = 1, height = 16 }) {
   return new THREE.ShaderMaterial({
     uniforms: { ...U, uColor: { value: c(color) }, uPx: { value: 800 } },
-    transparent: true,
-    depthWrite: false,
+    ...OVER,
     vertexShader: /* glsl */ `
       attribute float seed; uniform float uTime, uPx; varying float vA, vR; varying vec3 vP;
       void main(){
@@ -691,8 +742,7 @@ export function driftMaterial({ color, rise = false, size = 1, height = 16 }) {
 export function mistMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: U,
-    transparent: true,
-    depthWrite: false,
+    ...OVER,
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       attribute vec2 corner; attribute vec4 card; uniform float uTime; varying vec2 vQ; varying float vSeed; varying vec3 vP;
@@ -715,7 +765,7 @@ export function mistMaterial() {
         float a = smoothstep(.30, .62, n * .75 + body * .45 - .18) * smoothstep(0., .5, body);
         vec3 d = vP - cameraPosition; float dist = reach(d);
         vec3 k = mix(uHor, uLight, mix(.42, .12, uNight) * smoothstep(-.6, .7, vQ.y + (n - .5)));
-        a *= smoothstep(18., 60., dist) * (1. - rim(dist)) * mix(.62, .4, uNight);
+        a *= smoothstep(mix(18., 48., uInk), mix(60., 112., uInk), dist) * (1. - rim(dist)) * mix(.62, .4, uNight);
         a *= 1. - smoothstep(.22, .5, abs(normalize(d).y)); // from above, a card is only an edge
         gl_FragColor = vec4(murk(k, normalize(d), dist), a);
       }`,
@@ -746,7 +796,7 @@ export function fireflyMaterial() {
 export function fallsMaterial(side = new THREE.Vector3()) {
   return new THREE.ShaderMaterial({
     uniforms: { ...U, uPart: { value: 0 }, uSide: { value: side }, uGlow: { value: 0 } },
-    transparent: true,
+    ...OVER,
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       uniform float uPart; uniform vec3 uSide; varying vec2 vQ; varying vec3 vP; varying float vGap;
@@ -776,8 +826,7 @@ export function fallsMaterial(side = new THREE.Vector3()) {
 export function paintingsMaterial(map, den) {
   return new THREE.ShaderMaterial({
     uniforms: { ...U, tMap: { value: map }, uWake: { value: 0 }, uDen: { value: new THREE.Vector4(den.r, den.top, den.w, 0) } },
-    transparent: true,
-    depthWrite: false,
+    ...OVER,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     vertexShader: /* glsl */ `
@@ -821,8 +870,7 @@ export function paintingsMaterial(map, den) {
 export function stringsMaterial(n) {
   return new THREE.ShaderMaterial({
     uniforms: { ...U, uRing: { value: new Array(n).fill(0) }, uShow: { value: 0.5 } },
-    transparent: true,
-    depthWrite: false,
+    ...OVER,
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       attribute vec3 to; attribute vec2 along; attribute float id; uniform float uTime, uRing[${n}];
@@ -856,8 +904,7 @@ export function stringsMaterial(n) {
 export function cloudsMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: { ...U, uShow: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
+    ...OVER,
     side: THREE.DoubleSide,
     vertexShader: `attribute float layer; varying float vL; varying vec3 vP; void main(){ vL = layer; vec4 w = modelMatrix * vec4(position, 1.); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
@@ -978,7 +1025,8 @@ export function paperMaterial() {
         float dry = smoothstep(.16, .46, noise(place * fine * 6. + 7.) + wide * .45);
         // in fog the washes go first, and leave the drawing
         float faint = 1. - max(uFog * .72, uRain * .35) * smoothstep(20., 100., d);
-        return line * mix(.25, 1., dry) * smoothstep(.02, .16, wide) * smoothstep(150., 95., d - uBack) * faint;
+        // and leaves, wool and rope are never outlined: they say so in the picture's alpha
+        return line * mix(.25, 1., dry) * smoothstep(.02, .16, wide) * smoothstep(150., 95., d - uBack) * faint * clamp(texture2D(tScene, at).a, 0., 1.);
       }
       void main(){
         vec2 px = vUv / uPixel / uScale;

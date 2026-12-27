@@ -30,17 +30,17 @@ export const WORLD = [
   { kind: "needles", at: [134, -232], land: "slate", lift: 24, mist: 2, pillars: [[0, 0, 6, 38, 0, 0.5], [10, -6, 9, 22, 1], [-8, 7, 3.4, 24, 0, 0.6]] },
 
   // small green places
-  { kind: "meadow", at: [-130, 62], R: 9.5, h: 3.4, face: 0.6, seed: 61, land: "rose", trees: 4, lift: 12 },
+  { kind: "meadow", at: [-130, 62], R: 9.5, h: 3.4, face: 0.6, seed: 61, land: "rose", trees: 4, tree: "willow", bloom: "iris", lift: 12 },
   { kind: "meadow", id: "turtle", at: [106, 8], R: 8, h: 2.9, face: -1.2, seed: 62, land: "chalk", trees: 2, warm: true, lift: 19 },
   { kind: "meadow", at: [-36, 132], R: 8.5, h: 3, face: 2.8, seed: 63, land: "gold", trees: 1, tall: 4, lift: 14 },
-  { kind: "meadow", at: [172, -152], R: 10.5, h: 4, face: 1.4, seed: 64, land: "slate", trees: 5, lift: 22 },
+  { kind: "meadow", at: [172, -152], R: 10.5, h: 4, face: 1.4, seed: 64, land: "slate", trees: 5, tree: "bamboo", lift: 22 },
   { kind: "meadow", at: [2, -254], R: 12, h: 4.4, face: -0.6, seed: 65, land: "rose", trees: 3, tall: 5, lift: 17 },
   { kind: "meadow", at: [-104, -172], R: 7, h: 2.8, face: 1, seed: 66, land: "rose", trees: 2, warm: true, lift: 10 },
-  { kind: "meadow", at: [246, -196], R: 9, h: 3.2, face: 0, seed: 67, land: "slate", trees: 3, tall: 2, lift: 16 },
-  { kind: "meadow", at: [78, 126], R: 6.5, h: 2.6, face: 2, seed: 68, land: "chalk", trees: 2, lift: 11 },
+  { kind: "meadow", at: [246, -196], R: 9, h: 3.2, face: 0, seed: 67, land: "slate", trees: 4, tree: "bamboo", bloom: "daisy", lift: 16 },
+  { kind: "meadow", at: [78, 126], R: 6.5, h: 2.6, face: 2, seed: 68, land: "chalk", trees: 2, tree: "willow", bloom: "poppy", lift: 11 },
 
   // one tree each
-  { kind: "meadow", at: [52, 2], R: 4.6, h: 2.5, face: -0.4, seed: 71, land: "rose", lone: 1.9, wild: 0.14, lift: 9 },
+  { kind: "meadow", at: [52, 2], R: 4.6, h: 2.5, face: -0.4, seed: 71, land: "rose", bloom: "iris", lone: 1.9, wild: 0.14, lift: 9 },
   { kind: "meadow", at: [-50, 20], R: 4.2, h: 2.7, face: 1.8, seed: 72, land: "slate", lone: 1.7, wild: 0.14, lift: 13 },
   { kind: "meadow", at: [146, -106], R: 4.8, h: 2.9, face: 3, seed: 73, land: "slate", lone: 2.1, wild: 0.14, lift: 8 },
   { kind: "meadow", at: [-112, 108], R: 4.4, h: 2.4, face: 0.4, seed: 74, land: "rose", lone: 1.8, wild: 0.14, lift: 15 },

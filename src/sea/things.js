@@ -14,6 +14,8 @@ export function rng(seed) {
   };
 }
 
+const UP = V(0, 1, 0);
+
 /** Collects painted shapes into one geometry, so a whole island is one draw call. */
 export class Pile {
   constructor() {
@@ -22,11 +24,16 @@ export class Pile {
     this.t = [];
     this.g = [];
     this.s = [];
+    this.b = [];
     this.i = [];
     this.earth = [];
   }
-  /** `dab`: ground, painted in separate dabs of the brush when you're close to it. */
-  add(geo, matrix, color, { glow = 0, sway = 0, dab = false } = {}) {
+  /**
+   * `dab`: ground, painted in separate dabs of the brush when you're close to it.
+   * `loud`: in ink, whether it keeps its colour (1) or goes blacker than the rest (-1).
+   * `line`: in ink, how much of an outline it's given.
+   */
+  add(geo, matrix, color, { glow = 0, sway = 0, dab = false, loud = 0, line = 1 } = {}) {
     const base = this.p.length / 3;
     const first = this.i.length;
     const pos = geo.attributes.position;
@@ -45,11 +52,58 @@ export class Pile {
       this.t.push(col.r, col.g, col.b);
       this.g.push(dab ? -1 : glow); // nothing that glows is ground
       this.s.push(typeof sway === "function" ? sway(v) : sway);
+      this.b.push(loud, line - 1);
     }
     if (geo.index) for (let k = 0; k < geo.index.count; k++) this.i.push(base + geo.index.array[k]);
     else for (let k = 0; k < pos.count; k++) this.i.push(base + k);
     if (dab) this.earth.push({ base, count: pos.count, first, last: this.i.length });
     return this;
+  }
+  point(x, y, z, n, c, sway, loud) {
+    this.p.push(x, y, z);
+    this.n.push(n.x, n.y, n.z);
+    this.t.push(c.r, c.g, c.b);
+    this.g.push(0);
+    this.s.push(sway);
+    this.b.push(loud, -1);
+  }
+  /** One dab of the brush: from `a`, along `d`, as wide either side as `e`. */
+  dab(a, d, e, n, c, { sway = 0.1, loud = 0, mid = 0.52 } = {}) {
+    const k = this.p.length / 3;
+    this.point(a.x, a.y, a.z, n, c, sway, loud);
+    this.point(a.x + d.x * mid + e.x, a.y + d.y * mid + e.y, a.z + d.z * mid + e.z, n, c, sway, loud);
+    this.point(a.x + d.x, a.y + d.y, a.z + d.z, n, c, sway, loud);
+    this.point(a.x + d.x * mid - e.x, a.y + d.y * mid - e.y, a.z + d.z * mid - e.z, n, c, sway, loud);
+    this.i.push(k, k + 1, k + 2, k, k + 2, k + 3);
+  }
+  /** A rounder, wetter one, for petals. */
+  touch(a, d, e, n, c, { sway = 0.1, loud = 0 } = {}) {
+    const k = this.p.length / 3;
+    this.point(a.x, a.y, a.z, n, c, sway, loud);
+    for (const [u, w] of [[0.3, 0.86], [0.78, 0.8]])
+      for (const q of [w, -w]) this.point(a.x + d.x * u + e.x * q, a.y + d.y * u + e.y * q, a.z + d.z * u + e.z * q, n, c, sway, loud);
+    this.point(a.x + d.x, a.y + d.y, a.z + d.z, n, c, sway, loud);
+    this.i.push(k, k + 1, k + 2, k + 1, k + 3, k + 2, k + 2, k + 3, k + 4, k + 3, k + 5, k + 4);
+  }
+  /** One flick of it: thick where it starts, and gone by the end. */
+  flick(a, d, e, n, c, { sway = 0.1, loud = 0 } = {}) {
+    const k = this.p.length / 3;
+    this.point(a.x - e.x, a.y - e.y, a.z - e.z, n, c, sway, loud);
+    this.point(a.x + e.x, a.y + e.y, a.z + e.z, n, c, sway, loud);
+    this.point(a.x + d.x, a.y + d.y, a.z + d.z, n, c, sway, loud);
+    this.i.push(k, k + 1, k + 2);
+  }
+  /** A blade of grass, or a stem: up from its root, and over. */
+  blade(x, y, z, dx, dy, dz, ex, ez, root, tip, sway, loud) {
+    const k = this.p.length / 3;
+    const n = UP;
+    this.point(x - ex, y, z - ez, n, root, 0.06, loud);
+    this.point(x + ex, y, z + ez, n, root, 0.06, loud);
+    this.point(x + dx * 0.3 - ex * 0.8, y + dy * 0.6, z + dz * 0.3 - ez * 0.8, n, root, sway * 0.45, loud);
+    this.point(x + dx * 0.3 + ex * 0.8, y + dy * 0.6, z + dz * 0.3 + ez * 0.8, n, root, sway * 0.45, loud);
+    this.point(x + dx, y + dy, z + dz, n, tip, sway, loud);
+    this.i.push(k, k + 1, k + 2, k + 1, k + 3, k + 2, k + 2, k + 3, k + 4);
+    this.tip = [x + dx, y + dy, z + dz];
   }
   build() {
     const g = new THREE.BufferGeometry();
@@ -59,6 +113,7 @@ export class Pile {
     set("tint", this.t, 3);
     set("glow", this.g, 1);
     set("sway", this.s, 1);
+    g.setAttribute("brush", new THREE.BufferAttribute(Int8Array.from(this.b, (v) => Math.round(v * 127)), 2, true));
     g.setIndex(this.i);
     if (this.earth.length && Pile.dabs) {
       const apart = new Int8Array(this.g.length * 4);
@@ -234,7 +289,7 @@ function limb(pile, pts, r, color) {
 
 export function swingGeometry(len) {
   const p = new Pile();
-  for (const x of [-0.75, 0.75]) p.add(cyl, M(x, -len / 2, 0, 0.045, len, 0.045), "#e9d9bd");
+  for (const x of [-0.75, 0.75]) p.add(cyl, M(x, -len / 2, 0, 0.045, len, 0.045), "#e9d9bd", { line: 0, loud: -0.8 });
   p.add(box, M(0, -len, 0, 1.9, 0.14, 0.6), "#c8553d");
   return p.build();
 }
@@ -567,7 +622,7 @@ export function whaleGeometry() {
 
 export function wingGeometry(side) {
   const p = new Pile();
-  p.add(tri([[0, 0, -0.35], [0, 0, 0.35], [side * 1.5, 0.05, 0.3]], [[0, 1, 2]]), M(), "#fffaf0");
+  p.add(tri([[0, 0, -0.35], [0, 0, 0.35], [side * 1.5, 0.05, 0.3]], [[0, 1, 2]]), M(), "#fffaf0", { line: 0, loud: -1 });
   return p.build();
 }
 export function fishGeometry() {

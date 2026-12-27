@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Pile } from "./things";
-import { PUFFS, fbm } from "./land";
+import { fbm } from "./land";
+import { puff } from "./plants";
 
 // Everything that wakes up: see wonders.js for what they do.
 
@@ -25,17 +26,17 @@ export function sheepGeometry() {
   const pale = C("#fffaf0");
   const under = C("#cbbdd6");
   [[0, 0, 0, 0.5], [0, 0.07, -0.32, 0.37], [0, 0.05, 0.34, 0.41], [0.27, -0.03, 0.05, 0.34], [-0.27, -0.03, -0.03, 0.34], [0.08, 0.22, 0.08, 0.33]].forEach(([x, y, z, s], k) =>
-    wool.add(PUFFS[k], M(x, y, z, s, s * 0.88, s * 1.05), (col, v, n) => {
+    wool.add(puff(k), M(x, y, z, s, s * 0.88, s * 1.05), (col, v, n) => {
       n.addScaledVector(v, 0.7).normalize();
       col.copy(pale).lerp(under, clamp(0.36 - n.y * 0.55, 0, 1));
-    }));
+    }, { line: 0 }));
   const face = new Pile();
   face.add(ball, M(0, 0.12, -0.74, 0.15, 0.17, 0.24, 0.35), "#4d4557");
   for (const s of [-1, 1]) {
     face.add(ball, M(s * 0.19, 0.2, -0.64, 0.12, 0.04, 0.06, 0, 0, -s * 0.4), "#4d4557");
     face.add(ball, M(s * 0.09, 0.19, -0.9, 0.025), "#fff6e6");
   }
-  face.add(PUFFS[3], M(0, 0.29, -0.62, 0.15, 0.1, 0.14), "#fffaf0");
+  face.add(puff(3), M(0, 0.29, -0.62, 0.15, 0.1, 0.14), "#fffaf0", { line: 0 });
   const legs = new Pile();
   for (const [x, z] of [[-0.2, -0.3], [0.2, -0.3], [-0.2, 0.32], [0.2, 0.32]]) legs.add(new THREE.CylinderGeometry(0.05, 0.045, 0.5, 6), M(x, -0.42, z), "#4d4557");
   return { wool: wool.build(), face: face.build(), legs: legs.build() };

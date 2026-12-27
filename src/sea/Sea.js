@@ -3,6 +3,7 @@ import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import * as P from "./paint";
 import * as T from "./things";
 import * as G from "./land";
+import * as F from "./plants";
 import { WORLD } from "./chart";
 import { Sound } from "./sound";
 import { Cat, feeler, stroll } from "./cat";
@@ -149,9 +150,9 @@ export class Sea {
       const isle = G.meadow({ R: 14.5, h: 4, face: 0.5, flat: 7.5, seed: 41, land: "rose", wild: 0.2 });
       const tops = G.lay(p, isle, { rings: 40, spokes: 120 });
       this.chart(t, isle, (x, y, z) => y > 12 && Math.hypot(x, z) < 13);
-      const hang = G.greatTree(p, 3.9, rand);
+      const hang = F.greatTree(p, 3.9, rand);
       G.shadow(p, tops, [{ x: 0, z: 1, s: 8 }], 0.86);
-      G.sward(p, isle, { count: 210, rand, petals: ["#fbd3c2", "#fff2dc", "#f3b08e"], ok: (x, z) => Math.hypot(x, z) > 3.4 });
+      F.sward(p, isle, { count: 210, rand, bloom: "daisy", ok: (x, z) => Math.hypot(x, z) > 3.4 });
       t.group.add(this.mesh(p.build(), this.stone), this.fireflies(26, isle, rand));
       const rope = hang.y - 5.5;
       this.swing = this.mesh(T.swingGeometry(rope));
@@ -179,8 +180,8 @@ export class Sea {
         col.copy(L.rock).lerp(L.dark, THREE.MathUtils.clamp((w - 0.4) * 2.4, 0, 1));
         if (v.y > 7 && n.y + (w - 0.5) * 0.7 > 0.5) col.copy(L.grass).lerp(L.dry, THREE.MathUtils.clamp(w * 2 - 0.6, 0, 1));
       }, { dab: true });
-      for (const [x, y, size] of [[-5, 25, 1.5], [1.4, 26.1, 2], [6.4, 24.6, 1.2]]) G.TREES.pine(p, new THREE.Vector3(x, y, 0), size, rand);
-      for (const [x, y] of [[-8.4, 22.6], [-2, 26], [4.2, 25.6], [9, 22]]) G.TREES.bush(p, new THREE.Vector3(x, y, 0.8), 0.8, rand, G.LEAVES.warm);
+      for (const [x, y, size] of [[-5, 25, 1.5], [1.4, 26.1, 2], [6.4, 24.6, 1.2]]) F.TREES.pine(p, new THREE.Vector3(x, y, 0), size, rand);
+      for (const [x, y] of [[-8.4, 22.6], [-2, 26], [4.2, 25.6], [9, 22]]) F.TREES.bush(p, new THREE.Vector3(x, y, 0.8), 0.8, rand, F.LEAVES.warm);
       t.group.add(this.mesh(p.build(), this.stone));
       this.marks.arch = t;
       const feel = feeler(T.archGeometry(1.7));
@@ -215,15 +216,15 @@ export class Sea {
       T.addHouse(p, 3.1, rand);
       T.addYard(p, isle.height, rand);
       const clear = (x, z) => Math.hypot(x + 4.9, z + 4.9) > 2.9 && (z < 1.4 || trod(x, z) > 1.5) && !(Math.abs(x) < 3.2 && Math.abs(z) < 2.6);
-      const garden = (kind, count, size, leaves) => G.plant(p, tops, { kind, count, size, rand, leaves, wide: isle.R, ok: (a) => clear(a.x, a.z) && Math.hypot(a.x, a.z) > 5 && a.z < 5.4 });
+      const garden = (kind, count, size, leaves) => F.plant(p, tops, { kind, count, size, rand, leaves, wide: isle.R, ok: (a) => clear(a.x, a.z) && Math.hypot(a.x, a.z) > 5 && a.z < 5.4 });
       // tall things stand behind and beside it, so the front is open to the water
-      for (const [kind, x, z, size, leaves] of [["oak", -7.2, 1.2, 1.5], ["oak", 5.6, -4.6, 1.75], ["oak", 7.4, 1.4, 1.15, G.LEAVES.warm], ["cypress", 1.2, -6.6, 1.5], ["cypress", 3, -7.2, 1.25], ["cypress", -1, -7.4, 1.15]]) {
-        G.TREES[kind](p, new THREE.Vector3(x, isle.height(x, z), z), size, rand, leaves);
+      for (const [kind, x, z, size, leaves] of [["oak", -7.2, 1.2, 1.5], ["oak", 5.6, -4.6, 1.75], ["oak", 7.4, 1.4, 1.15, F.LEAVES.warm], ["cypress", 1.2, -6.6, 1.5], ["cypress", 3, -7.2, 1.25], ["cypress", -1, -7.4, 1.15]]) {
+        F.TREES[kind](p, new THREE.Vector3(x, isle.height(x, z), z), size, rand, leaves);
         (p.planted ||= []).push({ x, z, s: size });
       }
       garden("bush", 8, () => 0.55 + rand() * 0.3);
       G.shadow(p, tops, [...p.planted, { x: 0, z: 0.6, s: 3.2 }]);
-      G.sward(p, isle, { count: 150, rand, ok: clear });
+      F.sward(p, isle, { count: 150, rand, ok: clear });
       t.group.add(this.mesh(p.build(), this.stone), this.fireflies(20, isle, rand));
       t.group.add(this.drift(40, () => [1.2, 9.1, -0.7], P.driftMaterial({ color: "#fff4e6", rise: true, size: 0.62, height: 9 })));
       this.marks.house = t;
@@ -264,8 +265,8 @@ export class Sea {
       const isle = G.meadow({ R: 7.8, h: 3.5, face: 2.2, flat: 2.7, seed: 13, land: "slate", wild: 0.3, roll: 1.6 });
       const tops = G.lay(p, isle, { rings: 34, spokes: 110 });
       this.chart(t, isle, (x, y, z) => y < 19 && Math.hypot(x, z) < 3.4);
-      G.plant(p, tops, { kind: "bush", count: 5, size: () => 0.5 + rand() * 0.3, rand, ok: (a) => Math.hypot(a.x, a.z) > 3.4 && a.z < 2 });
-      G.sward(p, isle, { count: 46, rand, ok: (x, z) => Math.hypot(x, z) > 2.6 });
+      F.plant(p, tops, { kind: "bush", count: 5, size: () => 0.5 + rand() * 0.3, rand, ok: (a) => Math.hypot(a.x, a.z) > 3.4 && a.z < 2 });
+      F.sward(p, isle, { count: 46, rand, ok: (x, z) => Math.hypot(x, z) > 2.6 });
       const y = T.addLighthouse(p, 3.4);
       t.group.add(this.mesh(p.build(), this.stone));
       const lamp = this.glowSprite(13);
@@ -404,15 +405,15 @@ export class Sea {
     let mat = this.stone;
     let isle;
     let tops;
-    const grow = (what, count, size, more) => G.plant(p, tops, { kind: what, count, size, rand, wide: spec.R, ...more });
+    const grow = (what, count, size, more) => F.plant(p, tops, { kind: what, count, size, rand, wide: spec.R, ...more });
     if (kind === "needles") {
       mat = this.fluted;
       for (const [dx, dz, r, h, dome = 0, lean = 0] of pillars) {
         const crown = G.pillar(p, { r, h, dome, lean, seed: rand(), land: spec.land }, [dx, 0, dz]);
         solids.push([dx, dz, r * (dome ? 1.22 : 1.5)]);
         stacks.push({ dx, dz, reach: r * 1.7, height: (a, b) => (Math.hypot(a, b) < r * 1.35 ? h + 2 : -9), coast: (a, b) => r * (dome ? 1.15 : 1.35) - Math.hypot(a, b) });
-        G.plant(p, crown, { kind: "pine", count: dome ? 7 : 4, size: () => 1 + rand() * 0.8, rand, room: 0.9 });
-        G.plant(p, crown, { kind: "bush", count: dome ? 14 : 5, size: () => 0.8 + rand() * 0.7, rand, room: 0.7, leaves: rand() > 0.7 ? G.LEAVES.warm : G.LEAVES.green });
+        F.plant(p, crown, { kind: "pine", count: dome ? 7 : 4, size: () => 1 + rand() * 0.8, rand, room: 0.9 });
+        F.plant(p, crown, { kind: "bush", count: dome ? 14 : 5, size: () => 0.8 + rand() * 0.7, rand, room: 0.7, leaves: rand() > 0.7 ? F.LEAVES.warm : F.LEAVES.green });
       }
     } else {
       isle = G[kind]({ ...spec, rand });
@@ -434,12 +435,12 @@ export class Sea {
         // on the one that's asleep, the sheep can move
         for (let k = 0; k < 6 && !id; k++) {
           const q = tops[Math.floor(rand() * tops.length)];
-          if (Math.hypot(q.x, q.z) < R) G.sheep(p, q, rand() * 6.28, 1.1);
+          if (Math.hypot(q.x, q.z) < R) F.sheep(p, q, rand() * 6.28, 1.1);
         }
       }
       if (kind === "downs" && R > 6) {
         grow("cypress", 9, () => 1.7 + rand() * 0.8);
-        grow("oak", 6, () => 1.3 + rand() * 0.8, { leaves: () => (rand() > 0.6 ? G.LEAVES.warm : G.LEAVES.green) });
+        grow("oak", 6, () => 1.3 + rand() * 0.8, { leaves: () => (rand() > 0.6 ? F.LEAVES.warm : F.LEAVES.green) });
         grow("bush", 12, () => 0.6 + rand() * 0.5);
       }
       if (kind === "plateau") {
@@ -460,16 +461,17 @@ export class Sea {
         this.foot = falls.foot;
       }
       if (kind === "meadow") {
-        if (spec.lone) G.TREES.pine(p, new THREE.Vector3(0, isle.height(0, 0), 0), spec.lone, rand);
+        if (spec.lone) F.TREES.pine(p, new THREE.Vector3(0, isle.height(0, 0), 0), spec.lone, rand);
         else {
-          grow("oak", spec.trees ?? 3, () => 1.2 + rand() * 0.7, { leaves: spec.warm ? G.LEAVES.warm : G.LEAVES.green });
+          const tree = spec.tree ?? "oak";
+          grow(tree, spec.trees ?? 3, () => 1.2 + rand() * 0.7, { leaves: tree === "oak" ? (spec.warm ? F.LEAVES.warm : F.LEAVES.green) : undefined });
           grow("cypress", spec.tall ?? 0, () => 1.6 + rand() * 0.6);
           grow("bush", 6, () => 0.5 + rand() * 0.4);
         }
         if (spec.lone) (p.planted ||= []).push({ x: 0, z: 0, s: spec.lone });
       }
       if (p.planted) G.shadow(p, tops, p.planted);
-      if (kind !== "skerries") G.sward(p, isle, { count: grand ? 60 : Math.round(R * 11), rand });
+      if (kind !== "skerries") F.sward(p, isle, { count: grand ? 60 : Math.round(R * 11), rand });
       if (kind === "meadow" || kind === "downs") extra.push(this.fireflies(Math.round(R * 1.6), isle, rand));
     }
     const t = this.place(x, z, { lift, solids });
