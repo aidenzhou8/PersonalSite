@@ -46,6 +46,7 @@ export class Sea {
     this.terrain = []; // height maps, for the shallows and for keeping the camera out of hillsides
     this.lanterns = [];
     this.zoom = this.zoomed = 1;
+    this.ink = 0; // 1 paints it all in ink
     this.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     this.renderer = new THREE.WebGLRenderer({ powerPreference: "high-performance" });
@@ -940,6 +941,10 @@ export class Sea {
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(this.scene, this.camera);
     this.renderer.setRenderTarget(null);
+    const { uInv, uLean } = this.paper.uniforms;
+    uInv.value.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
+    tmp.copy(P.U.uKey.value).transformDirection(this.camera.matrixWorldInverse);
+    uLean.value.set(tmp.x, tmp.y).normalize();
     this.renderer.render(this.paperScene, this.paperCam);
   }
 
@@ -948,6 +953,8 @@ export class Sea {
     this.dt = dt;
     this.weather(dt);
     P.U.uTime.value = time;
+    const ink = damp(P.U.uInk.value, this.ink, 2.2, dt);
+    P.U.uInk.value = Math.abs(ink - this.ink) < 0.004 ? this.ink : ink;
 
     if (this.hourGoal !== null) {
       const left = this.hourGoal - this.hour;

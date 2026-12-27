@@ -17,8 +17,17 @@ const HOURS = [
   { top: c("#4d4a86"), mid: c("#c96f7f"), hor: c("#fbb16e"), light: c("#ffd2a0"), shade: c("#674b83"), night: 0 },
 ];
 
+// the same hours on paper, in ink: grey washes, and what warmth the paper has
+const INK = [
+  { top: c("#0d1220"), mid: c("#26313f"), hor: c("#66757f"), light: c("#c3ced4"), shade: c("#1c2431"), night: 1 },
+  { top: c("#c3c6c8"), mid: c("#e8ddd2"), hor: c("#faead8"), light: c("#fff7ea"), shade: c("#5f5f6a"), night: 0 },
+  { top: c("#b9c8c8"), mid: c("#e2e6dc"), hor: c("#f8f3e6"), light: c("#fffdf5"), shade: c("#5c686c"), night: 0 },
+  { top: c("#b3a9b1"), mid: c("#ead2c0"), hor: c("#fbe6cc"), light: c("#fff4e2"), shade: c("#4f4957"), night: 0 },
+];
+
 export const U = {
   uTime: { value: 0 },
+  uInk: { value: 0 }, // 0 painted in gouache, 1 in ink
   uTop: { value: c("#000") },
   uMid: { value: c("#000") },
   uHor: { value: c("#000") },
@@ -45,12 +54,12 @@ export const U = {
   uBack: { value: 0 }, // how much further back than usual the camera is standing
 };
 
-function sample(t, key, out) {
+function sample(t, key, out, hours = HOURS) {
   const s = (((t % 1) + 1) % 1) * 4;
   const i = Math.floor(s) % 4;
   const f = THREE.MathUtils.smoothstep(s - Math.floor(s), 0.12, 0.88);
-  const a = HOURS[i][key];
-  const b = HOURS[(i + 1) % 4][key];
+  const a = hours[i][key];
+  const b = hours[(i + 1) % 4][key];
   return typeof a === "number" ? a + (b - a) * f : out.copy(a).lerp(b, f);
 }
 
@@ -58,6 +67,7 @@ function sample(t, key, out) {
 const FIRST = { uTop: c("#5a63a0"), uMid: c("#e08a96"), uHor: c("#ffb27a"), uLight: c("#ffd3a1"), uShade: c("#74609a") };
 
 const grey = new THREE.Color();
+const wash = new THREE.Color();
 function overcast(col, k) {
   const l = (col.r * 0.3 + col.g * 0.55 + col.b * 0.15) * 0.86;
   col.lerp(grey.setRGB(l * 0.93, l * 1.0, l * 1.08), k);
@@ -74,11 +84,14 @@ export function setHour(t) {
   const h = ((t % 1) + 1) % 1;
   const first = THREE.MathUtils.smoothstep(h, 0.07, 0.17) * (1 - THREE.MathUtils.smoothstep(h, 0.26, 0.42)) * 0.8;
   for (const k in FIRST) U[k].value.lerp(FIRST[k], first);
+  const ink = U.uInk.value;
+  if (ink > 0) for (const [k, key] of [["uTop", "top"], ["uMid", "mid"], ["uHor", "hor"], ["uLight", "light"], ["uShade", "shade"]]) U[k].value.lerp(sample(t, key, wash, INK), ink);
   const wet = U.uRain.value;
   for (const k of ["uTop", "uMid", "uHor"]) overcast(U[k].value, wet * 0.62);
   overcast(U.uLight.value, wet * 0.5);
   sample(t + 0.5, "top", U.uOppTop.value);
   sample(t + 0.5, "hor", U.uOppHor.value);
+  if (ink > 0) for (const [k, key] of [["uOppTop", "top"], ["uOppHor", "hor"]]) U[k].value.lerp(sample(t + 0.5, key, wash, INK), ink);
   const a = (t - 0.25) * Math.PI * 2;
   U.uSun.value.set(Math.cos(a) * 0.4 + 0.3, Math.sin(a) * 0.4, -1).normalize();
   U.uMoon.value.set(-Math.cos(a) * 0.4 + 0.3, -Math.sin(a) * 0.4, -1).normalize();
@@ -87,8 +100,9 @@ export function setHour(t) {
 }
 
 const COMMON = /* glsl */ `
-  uniform float uTime, uNight, uRain, uFog, uAurora, uBow, uStill, uAloft, uBack;
+  uniform float uTime, uNight, uRain, uFog, uAurora, uBow, uStill, uAloft, uBack, uInk;
   uniform vec3 uTop, uMid, uHor, uLight, uShade, uSun, uMoon, uKey;
+  float keep = 0.; // how much of its own colour a thing holds on to, in ink, however far off it is
   float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float noise(vec2 p){
     vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
@@ -119,8 +133,14 @@ const COMMON = /* glsl */ `
     float f = 1. - exp(-pow(dist / 180., 2.1));
     vec3 cool = mix(uHor, mix(uMid, uShade, .62), .66);
     col = mix(col, cool, f * .86);
-    float mist = exp(-max(y, 0.) * .13) * smoothstep(30., 190., dist);
-    return murk(mix(col, far_(d), mist * .8), d, dist);
+    float mist = exp(-max(y, 0.) * .13) * smoothstep(30., 190., dist) * .8;
+    if(uInk > 0.){
+      // in ink, a thing further off is one paler wash, and its feet are bare paper
+      float g = 1. - exp(-pow(dist / 125., 2.2));
+      col = mix(col, mix(uHor, mix(uMid, uShade, .75), mix(.62, .26, smoothstep(90., 230., dist))), g * .92 * uInk * (1. - keep * .8));
+      mist = mix(mist, exp(-max(y - 1., 0.) * .085) * smoothstep(34., 150., dist) * (1. - keep * .7), uInk);
+    }
+    return murk(mix(col, far_(d), mist), d, dist);
   }
   // 1 at the rim of the world, where everything has to have gone. Only from high up: from the
   // boat, far things have already sunk behind the horizon
@@ -252,8 +272,9 @@ const SKY = /* glsl */ `
         float cl = smoothstep(.01, .1, d.y);
         f += uRain * .13;
         vec3 cloud = mix(mix(uHor, uMid, .35), uLight, .45 * (1. - uNight));
-        k = mix(k, cloud, smoothstep(.54, .59, f) * cl * mix(.62, .22, uNight));
-        k = mix(k, mix(cloud, uLight, .7), smoothstep(.64, .68, f) * cl * mix(.75, .12, uNight));
+        cl *= 1. - .62 * uInk;
+        k = mix(k, cloud, smoothstep(.54, .59 + .12 * uInk, f) * cl * mix(.62, .22, uNight));
+        k = mix(k, mix(cloud, uLight, .7), smoothstep(.64, .68 + .1 * uInk, f) * cl * mix(.75, .12, uNight));
         }
 
         // after rain, opposite the sun
@@ -265,10 +286,13 @@ const SKY = /* glsl */ `
         }
 
         // mountains too far away to ever reach
+        vec3 bare = k;
         k = range(k, d, 4.6, .012, .150, 1., 11.3, .30, .5, 1.);
         k = summit(k, d);
         k = range(k, d, 3.1, .016, .078, .35, 4.7, .46, .55, 0.);
         k = range(k, d, 8.5, .006, .034, .5, 23.1, .62, .62, 0.);
+        // in ink only their heads are painted
+        k = mix(k, bare, uInk * mix(.18, 1., smoothstep(.12, .035, d.y + (noise(d.xz * 9.) - .5) * .05)));
         k = mix(k, skyBase(d), uRain * .45 * smoothstep(.3, .1, d.y));
         k = mix(k, uHor, exp(-max(d.y, 0.) * 70.) * .6);
         k = mix(k, far_(d), smoothstep(0., -.03, d.y));
@@ -380,6 +404,22 @@ const FRAG = /* glsl */ `
       a *= 1. - .2 * steep * smoothstep(.7, .25, vP.y);
     #endif
     a *= 1. + brush * .22;
+    if(uInk > 0.){
+      // everything is ink but red things, blossom, and trees (not bushes) that have turned
+      float l = dot(a, vec3(.3, .55, .15));
+      float loud = mix(smoothstep(.17, .30, a.r - max(a.g, a.b)), max(smoothstep(.50, .58, a.b / a.r), smoothstep(.2, .3, vS)) * smoothstep(.02, .10, a.r - a.g), leafy);
+      // pines are the blackest thing on the page
+      l *= mix(.62, 1., smoothstep(.34, .70, l)) * mix(1., .24 + .60 * smoothstep(.40, .85, x), leafy);
+      a = mix(a, mix(mix(vec3(l) * vec3(1.03, 1., .95), a, .16), mix(vec3(dot(a, vec3(.3, .55, .15))), a, 1.18), loud), uInk);
+      keep = max(loud, leafy * .55) * uInk;
+      #ifdef STONE
+        // strokes that say which way the rock falls, pulled down it with a dry brush, mostly in the shade
+        float pull = noise(vec2(dot(p.xz, vec2(.83, .61)) * 1.7 + p.y * .22, p.y * .3 + noise(p.xz * .8) * 2.));
+        pull = uInk * steep * smoothstep(.54, .70, pull) * smoothstep(.95, .42, x) * (.55 + .8 * noise(vLocal.xz * 5. + vLocal.y * vec2(6., 7.)));
+        a *= 1. - pull * .62;
+        keep = max(keep, pull * .6);
+      #endif
+    }
     // moonlight is softer: shadows borrow blue from the sea, edges melt
     vec3 dark = a * mix(uShade * 1.18, uShade * .95 + uHor * .34, uNight);
     dark *= 1. + uNight * .22 * (1. - abs(n.y));
@@ -398,6 +438,8 @@ const FRAG = /* glsl */ `
       // the sea laps at it
       float lap = vP.y - .1 - .07 * sin(uTime * 1.1 + (vP.x + vP.z) * .5) - .12 * noise(vP.xz * 1.6 + uTime * .3);
       k = mix(k, mix(uHor, uLight, .7), smoothstep(.13, .05, abs(lap)) * .6 * (1. - uAloft));
+      // the wash runs out before it gets to the water
+      k = mix(k, mix(uHor, uLight, .5), uInk * steep * smoothstep(5.5, .2, vP.y + brush * 4.) * .62 * (1. - uAloft));
     #endif
     float g = clamp(max(vG, 0.) * uNight + uLit, 0., 1.);
     k = mix(k, vec3(1., .82, .5), g);
@@ -479,23 +521,39 @@ export const waterShader = {
       fr = mix(fr, .96, uStill);
       vec3 deep = mix(uShade, uTop, .45) * mix(.92, .7, uNight);
       vec3 k = mix(deep, refl, fr);
+      if(uInk > 0.){
+        // the sea is mostly paper. What stands in it is told by a few broken strokes
+        vec3 bare = mix(mix(uHor, uLight, .35), mix(uMid, uShade, .22), smoothstep(60., 3., dist) * .5);
+        float dry = noise(p * .55 + g * 2.) * .6 + noise(p * 1.7 + 30. + uTime * .05) * .4;
+        float told = smoothstep(.32, .62, dry) * mix(.56, .36, smoothstep(20., 90., dist));
+        told *= smoothstep(.04, .34, length(refl - skyBase(normalize(vec3(-v.x, v.y, -v.z)))));
+        k = mix(k, mix(bare, refl, told), uInk * (1. - uStill * .7));
+      }
       // over sand and rock the water is shallow, and clear, and another colour
       vec2 bent = p + g * 1.6;
       float shore = texture2D(uShore, bent / 560.).r * (1. - uAloft);
       vec3 pale = mix(mix(uHor, vec3(.33, .80, .74), .62) * uLight, vec3(.12, .44, .52), uNight);
-      k = mix(k, pale, smoothstep(.05, .95, shore) * mix(.62, .42, uNight) * (1. - uRain * .4) * mix(1., .5, uStill));
+      k = mix(k, pale, smoothstep(.05, .95, shore) * mix(.62, .42, uNight) * (1. - uInk * .85) * (1. - uRain * .4) * mix(1., .5, uStill));
       float lace = shore + (noise(p * 1.3 + uTime * .12) - .5) * .20 + sin(uTime * .8 + noise(p * .12) * 9.) * .035;
       k = mix(k, mix(uHor, uLight, .75), (smoothstep(.80, .84, lace) * smoothstep(.95, .88, lace) + .5 * smoothstep(.60, .63, lace) * smoothstep(.69, .65, lace)) * .55 * near);
       // dry-brush strokes on the swell
       float s = noise(p * vec2(.42, .5) + g + uTime * .06);
-      k = mix(k, uLight, smoothstep(.75, .79, s) * near * (1. - uStill) * .20 * (1. - uNight * .6) * (1. - uRain));
-      k = mix(k, deep, smoothstep(.24, .19, s) * near * .22 * (1. - uStill));
+      k = mix(k, uLight, smoothstep(.75, .79, s) * near * (1. - uStill) * .20 * (1. - uNight * .6) * (1. - uRain) * (1. - uInk * .5));
+      k = mix(k, deep, smoothstep(.24, .19, s) * near * .22 * (1. - uStill) * (1. - uInk * .7));
+      if(uInk > 0.){
+        // and the swell by a line here and there
+        float w = noise(p * vec2(.16, .2) + g * .6 + uTime * .03), sw = fwidth(w);
+        float few = smoothstep(.56, .74, noise(p * .11 + 50. - uTime * .02));
+        float line = smoothstep(.006 + sw * 1.4, sw * .3, abs(fract(w * 5.) - .5) / 5.);
+        k = mix(k, uShade, uInk * line * few * smoothstep(75., 12., dist) * .42 * (1. - uStill) * (.4 + .6 * noise(p * 2.3)));
+      }
       // the road of light
       vec3 src = uNight > .5 ? uMoon : uSun;
       float road = smoothstep(.965, .9995, dot(-normalize(v.xz), normalize(src.xz)));
       float gl = smoothstep(.62, .7, noise(p * vec2(.5, .9) + vec2(uTime * .5, -uTime * .3)));
       k = mix(k, uLight, road * gl * .72 * (1. - uStill * .85) * smoothstep(-.08, .06, src.y) * (1. - max(uRain, uFog) * .85));
-      k += ring * mix(uLight * .20, vec3(.22, .85, .78), uNight) * .85;
+      k += ring * mix(uLight * .20, vec3(.22, .85, .78), uNight) * .85 * (1. - uInk);
+      k = mix(k, mix(uShade, uLight, uNight), min(ring, 1.) * uInk * .4);
       // something very large, coming up from below
       if(uGuest.w > .001){
         vec2 q = p - uGuest.xy; float s = sin(uGuest.z), c = cos(uGuest.z);
@@ -859,15 +917,20 @@ export function deerMaterial() {
   });
 }
 
-/** Final pass: a Kuwahara filter (pools colour into brush marks) plus paper tooth. */
+/** Final pass: a Kuwahara filter (pools colour into brush marks) plus paper tooth, and in ink, the line. */
 export function paperMaterial() {
   return new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
-    uniforms: { tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 }, uTooth: { value: 1 } },
+    uniforms: {
+      tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 }, uTooth: { value: 1 },
+      uInk: U.uInk, uNight: U.uNight, uShade: U.uShade, uBack: U.uBack, uFog: U.uFog, uRain: U.uRain,
+      uInv: { value: new THREE.Matrix4() }, // from the picture back out into the world
+      uLean: { value: new THREE.Vector2() }, // which way the light comes across the picture
+    },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D tScene, tDepth; uniform vec2 uPixel; uniform float uScale, uTooth; varying vec2 vUv;
+      uniform sampler2D tScene, tDepth; uniform vec2 uPixel, uLean; uniform float uScale, uTooth, uInk, uNight, uBack, uFog, uRain; uniform vec3 uShade; uniform mat4 uInv; varying vec2 vUv;
       float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
       vec3 best; float low, brush;
@@ -880,6 +943,43 @@ export function paperMaterial() {
         m /= 9.; q = abs(q/9. - m*m); float v = q.r + q.g + q.b;
         if(v < low){ low = v; best = m; }
       }
+      // one over the distance, which changes evenly across anything flat
+      float nigh(vec2 uv){ return (1400.3 - (texture2D(tDepth, uv).r * 2. - 1.) * 1399.7) / 840.; }
+      // A line where something stands in front of something else. How much of a small circle is taken up
+      // by the nearer thing says how close its edge is; how wide the line is there, and whether the brush
+      // has run dry, is decided by the place on the thing itself, so the line stays put as we move.
+      float stroke(vec2 uv){
+        float here = nigh(uv), near = here, hits = 0., past = 0.; vec2 at = uv, to = vec2(0.);
+        for(int i=0;i<8;i++){
+          float n = float(i), a = n * 1.1781, r = 7. * uScale * sqrt((n + .7) / 7.7);
+          vec2 o = vec2(cos(a), sin(a)), q = o * r * uPixel;
+          float u = nigh(uv + q), v = nigh(uv - q), bend = u + v - 2. * here;
+          float d = 1. / max(u, v), gap = mix(.3, 2.8, smoothstep(9., 80., d)) * max(u, v) * here;
+          if(bend > gap * .8){
+            if(u - here > gap){ hits++; to += o; if(u > near){ near = u; at = uv + q; } }
+            if(v - here > gap){ hits++; to -= o; if(v > near){ near = v; at = uv - q; } }
+          } else if(bend < -gap * .8){
+            // and just inside the edge, so that no paper shows between the line and the wash
+            if(here - u > gap){ past++; to -= o; }
+            if(here - v > gap){ past++; to += o; }
+          }
+        }
+        if(hits + past < .5) return 0.;
+        if(past > hits) hits = max(0., past - 2.5);
+        float d = 1. / near;
+        vec4 w = uInv * vec4(vec3(at, texture2D(tDepth, at).r) * 2. - 1., 1.); w /= w.w;
+        float fine = mix(1.4, .2, smoothstep(10., 70., d));
+        vec2 place = vec2(w.x + w.y * .6, w.z - w.y * .75);
+        float wide = noise(place * fine) * 1.5 - .28 + .36 * dot(normalize(to + .0001), uLean);
+        wide = clamp(wide, 0., 1.) * mix(.62, 1., smoothstep(120., 20., d - uBack));
+        // far off, anything thinner than the brush (a rope, a blade of grass) goes without
+        float t = mix(.46, mix(.07, .19, smoothstep(28., 75., d - uBack)), wide);
+        float line = smoothstep(t - .06, t + .10, hits / 16.);
+        float dry = smoothstep(.16, .46, noise(place * fine * 6. + 7.) + wide * .45);
+        // in fog the washes go first, and leave the drawing
+        float faint = 1. - max(uFog * .72, uRain * .35) * smoothstep(20., 100., d);
+        return line * mix(.25, 1., dry) * smoothstep(.02, .16, wide) * smoothstep(150., 95., d - uBack) * faint;
+      }
       void main(){
         vec2 px = vUv / uPixel / uScale;
         // a smaller brush for things further off
@@ -891,10 +991,11 @@ export function paperMaterial() {
         low = 1e5; best = vec3(0.);
         sector(uv, vec2(1.,1.)); sector(uv, vec2(-1.,1.)); sector(uv, vec2(1.,-1.)); sector(uv, vec2(-1.,-1.));
         vec3 k = mix(best, texture2D(tScene, uv).rgb, .12);
+        if(uInk > 0.) k = mix(k, uShade * mix(.42, .3, uNight), stroke(uv) * uInk * .9);
         px = vUv / uPixel / uTooth;
         float tooth = noise(px*.85)*.5 + noise(px*vec2(.22,.9))*.3 + hash(floor(px))*.2;
-        k *= 1. + (tooth - .5) * .11;
-        vec2 e = vUv - .5; k *= 1. - dot(e,e) * .22;
+        k *= 1. + (tooth - .5) * mix(.11, .12, uInk);
+        vec2 e = vUv - .5; k *= 1. - dot(e,e) * .22 * (1. - uInk);
         gl_FragColor = vec4(k, 1.);
       }`,
   });

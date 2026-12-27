@@ -17,6 +17,24 @@
   -webkit-user-select: none;
 }
 
+/* painted in ink, by day: dark words on pale paper */
+.sea.ink {
+  color: #37323f;
+}
+.sea.ink .title,
+.sea.ink .title p,
+.sea.ink .title nav,
+.sea.ink .whisper,
+.sea.ink .edge {
+  text-shadow: 0 0 14px rgb(255 246 230 / 0.75);
+}
+.sea.ink .edge input::-webkit-slider-thumb {
+  background: #37323f;
+}
+.sea.ink .edge input::-moz-range-thumb {
+  background: #37323f;
+}
+
 .sea .canvas,
 .sea canvas {
   position: absolute;

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Sea } from "./sea/Sea";
+import * as P from "./sea/paint";
 import { LETTERS } from "./letters";
 import "./sea.css";
 
@@ -96,6 +97,8 @@ export default function App() {
         },
         // written straight to the DOM: this runs every frame
         hour: (h) => {
+          // dark words on pale paper
+          mount.current?.parentElement.classList.toggle("ink", s?.ink > 0 && Math.abs(((h % 1) + 1) % 1 - 0.5) < 0.33);
           const el = dial.current;
           if (!el || el.matches(":active")) return;
           el.value = (h + 0.5) % 1;
@@ -104,6 +107,7 @@ export default function App() {
       });
       sea.current = s;
       if (import.meta.env.DEV) window.sea = s;
+      if (new URLSearchParams(location.search).has("ink")) s.ink = P.U.uInk.value = 1;
       const kind = new URLSearchParams(location.search).get("weather");
       if (kind) s.brew(kind, 1e6);
       if (new URLSearchParams(location.search).has("ending")) s.end(Object.keys(s.marks)); // a preview, with everything lit
@@ -116,6 +120,15 @@ export default function App() {
       s?.dispose();
       sea.current = null;
     };
+  }, []);
+
+  // a prototype: I goes back and forth between gouache and ink
+  useEffect(() => {
+    const swap = (e) => {
+      if (e.code === "KeyI" && !e.repeat && !e.metaKey && !e.ctrlKey && sea.current) sea.current.ink = sea.current.ink ? 0 : 1;
+    };
+    window.addEventListener("keydown", swap);
+    return () => window.removeEventListener("keydown", swap);
   }, []);
 
   // on the dev server, ?fps shows how smoothly it's running
