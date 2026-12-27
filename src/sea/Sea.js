@@ -385,8 +385,8 @@ export class Sea {
       const read = this.memory.read.includes(id);
       const m = this.mesh(read ? this.opened : this.sealed);
       m.scale.setScalar(1.25);
-      const h = this.glowSprite(7, "#ffd9a0");
-      h.position.y = 0.6;
+      const h = this.glowSprite(5.6, "#ffd9a0");
+      h.position.y = 2.1;
       t.group.add(m, h);
       return { id, t, m, h, read, home: [x, z], armed: true };
     });
@@ -655,6 +655,7 @@ export class Sea {
     this.boat.add(this.mesh(T.paperBoatGeometry()));
     this.boatGlow = this.glowSprite(9);
     this.boatGlow.position.y = 1;
+    this.boatGlow.material.depthTest = false; // or the water cuts it off in a straight line
     this.boat.add(this.boatGlow);
     this.scene.add(this.boat);
     this.cat = new Cat(this);
@@ -676,7 +677,7 @@ export class Sea {
       const r = this.mesh(wr);
       g.add(l, r);
       this.scene.add(g);
-      return { g, l, r, k, p: new THREE.Vector3(k * 2 - 60, 16, -60) };
+      return { g, l, r, k, p: new THREE.Vector3(Math.cos(k * 2.4) * (12 + k) - 34, 15 + ((k * 23) % 9), Math.sin(k * 2.4) * (12 + k) - 66) };
     });
 
     this.fish = this.mesh(T.fishGeometry());
@@ -1115,7 +1116,7 @@ export class Sea {
       if (d < 3.4 && q.armed && !q.read && !this.paused && !this.away) this.open(q);
     }
     this.going = go !== 0;
-    this.boatGlow.material.opacity = P.U.uNight.value * 0.42;
+    this.boatGlow.material.opacity = P.U.uNight.value * (0.42 - 0.14 * P.U.uInk.value);
   }
 
   moveWorld(dt, night) {
@@ -1137,6 +1138,7 @@ export class Sea {
       o.group.position.set(x, up + (o.rise ?? 0) + Math.sin(t * 0.35 + o.phase) * 0.9 * this.floating, z);
     }
 
+    const day = 1 - 0.8 * P.U.uInk.value * (1 - night); // on white paper a glow is only a smudge
     for (const b of this.bottles) {
       const ph = b.t.phase;
       if (b.read) {
@@ -1152,7 +1154,7 @@ export class Sea {
       }
       b.m.position.y = 0.35 + Math.sin(t * 1.4 + ph) * 0.16;
       b.m.rotation.set(0.35 + Math.sin(t * 1.1 + ph) * 0.12, t * 0.12 + ph, 0.3 + Math.sin(t * 0.9 + ph) * 0.14);
-      b.h.material.opacity = b.read ? 0 : (0.18 + night * 0.42 + Math.sin(t * 2) * 0.06) * this.seen(b.m);
+      b.h.material.opacity = b.read ? 0 : (0.18 * day + night * 0.42 + Math.sin(t * 2) * 0.06 * day) * this.seen(b.m);
       if (Math.random() < dt * 0.35) this.drop(b.t.group.position.x, b.t.group.position.z, 0.5);
     }
 
@@ -1203,8 +1205,8 @@ export class Sea {
     li.beam.children[0].scale.setScalar(Math.max(0.001, 1 - li.one));
     li.beam.rotation.z = -0.16 * li.one;
     const far = this.seen(li.t.group);
-    li.m.uniforms.a.value = li.on * (0.18 + night * 0.95) * (1 - 0.55 * this.cat.gaze * li.one) * far;
-    li.lamp.material.opacity = li.on * (0.45 + night * 0.4) * far;
+    li.m.uniforms.a.value = li.on * (0.18 * (1 - P.U.uInk.value) + night * 0.95) * (1 - 0.55 * this.cat.gaze * li.one) * far;
+    li.lamp.material.opacity = li.on * (0.45 * (1 - 0.7 * P.U.uInk.value * (1 - night)) + night * 0.4) * far;
 
     // through the door
     const D = this.door;

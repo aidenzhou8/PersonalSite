@@ -139,7 +139,7 @@ export class Stars {
     const dark = smoothstep(night, 0.5, 0.95);
     // the letter stars are for steering by, so they can be made out by day as well
     const show = this.fade * (whole ? dark : Math.max(0.75, dark)) * (1 - wx.rain) * (1 - wx.fog);
-    above.m.uniforms.uShow.value = show;
+    above.m.uniforms.uShow.value = show * (sea.finale ? 1 : 1 - 0.7 * P.U.uInk.value * (1 - night));
     above.g.visible = show > 0.01;
     above.pts.position.set(-CENTRE.x, 0, -CENTRE.z);
     above.g.position.copy(sea.camera.position).addScaledVector(this.dir, 620);

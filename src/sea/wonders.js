@@ -139,6 +139,9 @@ export class Wonders {
     if (want && this.part < 0.05 && !this.opened) sea.sound.chord([2, 4, 7, 11], 0.06, 0.2);
     this.opened = want > 0;
     this.part = damp(this.part, want, 0.9, dt);
+    const [cx, cz] = den.world(den.s, 0);
+    P.U.uDen.value.set(t.group.position.x + cx, t.group.position.z + cz, grounded ? den.r : 0, den.edge - den.s);
+    P.U.uDenWay.value.set(den.ca, den.sa, den.w);
     const f = this.falls.material.uniforms;
     f.uPart.value = this.part;
     const woken = this.awake("falls");

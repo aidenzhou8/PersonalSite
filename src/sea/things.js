@@ -420,7 +420,7 @@ export function kiteGeometry() {
 }
 
 export function addLighthouse(pile, y) {
-  const t = new THREE.CylinderGeometry(1.15, 1.9, 13, 18);
+  const t = new THREE.CylinderGeometry(1.15, 1.9, 13, 18, 40);
   pile.add(t, M(0, y + 6, 0), (col, v) => col.set(v.y > y + 4 && v.y < y + 8.5 ? "#c8553d" : "#f4ead8"));
   pile.add(box, M(0, y + 0.7, 1.82, 0.95, 1.9, 0.3), "#2f6a73");
   pile.add(cyl, M(0, y + 12.7, 0, 1.95, 0.35, 1.95), "#514b6b");

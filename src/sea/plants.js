@@ -153,7 +153,7 @@ export const TREES = {
       const mid = fork.clone().lerp(c, 0.55);
       mid.y += 0.1 * s;
       bough(pile, [fork, mid, c], 0.075 * s, 0.022 * s, BARK, 5, 5, 0.5);
-      clump(pile, c, V(q * 1.12, q * 0.72, q * 1.12), heart, reach, col, r, { n: warm ? 96 : 104, size: (warm ? 0.24 : 0.25) * s, wide: warm ? 0.62 : 0.42, sway: 0.3 * s, loud: warm ? 1 : 0, droop: 0.16, inner: 0.6 });
+      clump(pile, c, V(q * 1.12, q * 0.72, q * 1.12), heart, reach, col, r, { n: warm ? 96 : 104, size: (warm ? 0.24 : 0.25) * s, wide: warm ? 0.62 : 0.42, sway: 0.3 * s, loud: warm ? 1 : 0, droop: 0.16, inner: 0.6, round: warm });
     }
   },
   /** An old pine on a windy shore: every one leans away from the same wind. */
@@ -386,7 +386,7 @@ function petal(pile, c, a, up, long, wide, col, o) {
   L.set(Math.cos(a), up, Math.sin(a)).normalize().multiplyScalar(long);
   E.set(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(wide);
   N.set(Math.cos(a) * -0.2, 1, Math.sin(a) * -0.2).normalize();
-  pile.dab(c, L, E, N, col, o);
+  pile[wide > long * 0.3 ? "touch" : "dab"](c, L, E, N, col, o);
 }
 function blade(pile, x, y, z, a, h, bend, wide, root, tip, sway, loud = -0.25) {
   const c = Math.cos(a);
@@ -496,7 +496,7 @@ export function sward(pile, isle, { count, rand, reach = isle.R * (isle.long ?? 
     tip.copy(A.dry).lerp(PALE, 0.1 + pale * 0.35);
     for (let k = 0; k < 7; k++) {
       const a = r() * 6.28;
-      blade(pile, x + Math.cos(a) * 0.14, y, z + Math.sin(a) * 0.14, a, h * (0.6 + r() * 0.6), 0.3 + r() * 0.6, 0.018 + r() * 0.013, root, tip, 0.5, 0);
+      blade(pile, x + Math.cos(a) * 0.14, y, z + Math.sin(a) * 0.14, a, h * (0.6 + r() * 0.6), 0.3 + r() * 0.6, 0.018 + r() * 0.013, root, tip, 0.5, 0.3);
     }
   }
   const patches = Math.max(3, Math.round(count / 10));
