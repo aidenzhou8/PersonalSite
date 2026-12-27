@@ -1025,8 +1025,10 @@ export function paperMaterial() {
         float dry = smoothstep(.16, .46, noise(place * fine * 6. + 7.) + wide * .45);
         // in fog the washes go first, and leave the drawing
         float faint = 1. - max(uFog * .72, uRain * .35) * smoothstep(20., 100., d);
+        // far off, a thing's feet are bare paper (see recede), and a line there would have nothing to belong to
+        float foot = exp(-max(w.y - 1.6, 0.) * .55) * smoothstep(38., 80., d - uBack);
         // and leaves, wool and rope are never outlined: they say so in the picture's alpha
-        return line * mix(.25, 1., dry) * smoothstep(.02, .16, wide) * smoothstep(150., 95., d - uBack) * faint * clamp(texture2D(tScene, at).a, 0., 1.);
+        return line * (1. - foot) * mix(.25, 1., dry) * smoothstep(.02, .16, wide) * smoothstep(150., 95., d - uBack) * faint * clamp(texture2D(tScene, at).a, 0., 1.);
       }
       void main(){
         vec2 px = vUv / uPixel / uScale;
