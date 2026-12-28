@@ -80,6 +80,10 @@ export class Sea {
     this.soften = P.softenMaterial();
     this.soften.uniforms.tLine.value = this.edges.texture;
     this.paper.uniforms.tLine.value = this.soft.texture;
+    // how the mist lies, in every direction
+    this.banks = new THREE.WebGLRenderTarget(1024, 1, { type: THREE.HalfFloatType, depthBuffer: false, wrapS: THREE.RepeatWrapping });
+    this.bank = P.banksMaterial();
+    P.U.uBanks.value = this.banks.texture;
     this.paperCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
     this.solid = P.gouache();
@@ -120,7 +124,7 @@ export class Sea {
     this.wonders = new Wonders(this, this.found);
     this.stars = new Stars(this);
     this.wind = new Wind(this);
-    this.rain = this.mesh(T.rainGeometry(), P.rainMaterial());
+    this.rain = this.mesh(T.rainGeometry(this.phone ? 2200 : 5200), P.rainMaterial());
     this.rain.frustumCulled = false;
     this.rain.visible = false;
     this.scene.add(this.rain);
@@ -969,6 +973,10 @@ export class Sea {
   }
 
   render() {
+    if (P.U.uInk.value > 0) {
+      this.bank.uniforms.uEye.value.set(this.camera.position.x, this.camera.position.z);
+      this.press(this.bank, this.banks);
+    }
     this.reflect();
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(this.scene, this.camera);
@@ -1095,6 +1103,9 @@ export class Sea {
     P.U.uAurora.value = w.aurora * THREE.MathUtils.smoothstep(night, 0.4, 0.9);
     P.U.uBow.value = Math.min(1, w.wet * 2) * (1 - w.rain) * (1 - night) * (w.wet > 0 ? 1 : 0);
     this.rain.visible = w.rain > 0.02;
+    // mist comes and goes by itself, and lies thickest at first light
+    const h = ((this.hour % 1) + 1) % 1;
+    P.U.uMist.value = Math.min(0.94, 0.62 + 0.2 * Math.sin(this.time * 0.037) + 0.22 * Math.exp(-(((h - 0.25) / 0.07) ** 2)) + w.fog * 0.4 + w.rain * 0.12);
     if (w.fog > 0.6 && this.light.lit && this.time > (this.nextHorn ?? 0)) {
       this.nextHorn = this.time + 13;
       this.sound.horn();
@@ -1527,7 +1538,7 @@ export class Sea {
       o.geometry?.dispose();
       o.material?.dispose?.();
     });
-    for (const t of [this.target, this.edges, this.soft]) t.dispose();
+    for (const t of [this.target, this.edges, this.soft, this.banks]) t.dispose();
     this.water.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

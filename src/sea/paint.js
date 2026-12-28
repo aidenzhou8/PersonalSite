@@ -36,7 +36,7 @@ const ROSE = [
 /** The colours the letters bring back to the ink, in the order the letters are in: see came() below. */
 export const PIGMENTS = { hello: c("#3f9d72"), work: c("#f0b03c"), papers: c("#2f7fb8"), writing: c("#ee6f8e"), chess: c("#2d6f9c") };
 
-export const LAMPS = 8;
+export const LAMPS = 6;
 export const U = {
   uTime: { value: 0 },
   uInk: { value: 0 }, // 0 painted in gouache, 1 in ink
@@ -70,6 +70,8 @@ export const U = {
   // that goes out from a letter as it's opened (x, z, how far, how hard)
   uWind: { value: new THREE.Vector3(0, -1, 0.7) },
   uBlown: { value: new THREE.Vector2() },
+  uBanks: { value: null },
+  uMist: { value: 0.6 }, // how thick the mist is, in ink
   uBurst: { value: new THREE.Vector4(0, 0, 0, 0) },
   // the colours that have come back to the ink. Each spreads from its letter: x, z, how far it's got, how much
   uBloom: { value: Object.keys(PIGMENTS).map(() => new THREE.Vector4(0, 0, 0, 0)) },
@@ -152,7 +154,7 @@ const NOISE = /* glsl */ `
 
 /** Gusts are patches that travel over land and sea. `gustAt` in wind.js works out the same thing. */
 const WIND = /* glsl */ `
-  uniform vec3 uWind; uniform vec2 uBlown; uniform vec4 uBurst;
+  uniform vec3 uWind; uniform vec4 uBurst;
   float gust(vec2 p){
     vec2 q = p - uBlown;
     return (.16 + .84 * smoothstep(.42, .74, noise(q * .031) * .68 + noise(q * .083 + 31.) * .32)) * uWind.z;
@@ -183,10 +185,25 @@ const COMMON = /* glsl */ `
   vec3 far_(vec3 d){ return skyBase(normalize(vec3(d.x, max(.015, -d.y * uStill), d.z))); }
   // air is thick along the water and thin above it, so the world is clear from high up
   float reach(vec3 d){ return max(0., max(length(d.xz), length(d) * .3) - uBack); }
+  // Mist, in ink: banks of it lying about on the water, with the wind moving them on. They stand at four
+  // distances, but always in the same places in the world, so one island goes behind them as another comes
+  // out. How thick they are in each direction has been worked out beforehand: see banksMaterial.
+  uniform sampler2D uBanks; uniform vec2 uBlown; uniform float uMist;
+  float veil(vec3 d, float dist){
+    float flat_ = max(length(d.xz), .02), a = d.x / (abs(d.x) + abs(d.z) + .0001);
+    vec4 n = texture2D(uBanks, vec2(d.z >= 0. ? .25 - .25 * a : .75 + .25 * a, .5));
+    vec4 t = vec4(34., 66., 112., 176.);
+    vec4 y = max(cameraPosition.y + d.y / flat_ * (t + uBack), 0.);
+    vec4 top = mix(vec4(5.), vec4(24.), smoothstep(.40, .78, n)) * (1. + uFog * 1.2);
+    vec4 bank = smoothstep(.45 - .20 * uFog, .66 - .10 * uFog, n) * (1. - smoothstep(top * .30, top, y)) * smoothstep(t * .82, t * 1.12, vec4(dist)) * uMist;
+    bank = 1. - bank;
+    return 1. - bank.x * bank.y * bank.z * bank.w;
+  }
   // weather between the eye and a thing: fog swallows, rain only veils
   vec3 murk(vec3 col, vec3 d, float dist){
-    float f = uFog * .98 * (1. - exp(-pow(dist / 46., 1.7)));
+    float f = uFog * .98 * (1. - exp(-pow(dist / 46., 1.7))) * (1. - .62 * uInk);
     f = max(f, uRain * .6 * (1. - exp(-dist / 150.)));
+    if(uInk > 0. && dist > 27.) f = 1. - (1. - f) * (1. - veil(d, dist) * uInk * (1. - keep * .35));
     return mix(col, far_(d), f);
   }
   // far off, things turn cool and quiet but keep their form, and stand in mist
@@ -200,8 +217,6 @@ const COMMON = /* glsl */ `
       float g = 1. - exp(-pow(dist / 125., 2.2));
       col = mix(col, mix(uHor, mix(uMid, uShade, .75), mix(.62, .26, smoothstep(90., 230., dist))), g * .92 * uInk * (1. - keep * .9));
       mist = mix(mist, exp(-max(y - 1., 0.) * .085) * smoothstep(34., 150., dist) * (1. - keep * .75), uInk);
-      float bank = noise(vec2(dot(d.xz, vec2(5., 3.)) + uTime * .012, y * .085 - uTime * .01)) * .65 + noise(d.xz * 13. + vec2(y * .16, uTime * .02)) * .35;
-      mist = max(mist, uInk * smoothstep(.46, .78, bank) * exp(-max(y - 3., 0.) * .035) * smoothstep(60., 130., dist) * .7 * (1. - keep * .75));
     }
     return murk(mix(col, far_(d), mist), d, dist);
   }
@@ -358,7 +373,7 @@ const SKY = /* glsl */ `
         k = mix(k, cloud, smoothstep(.54, .59 + .12 * uInk, f) * cl * mix(.62, .22, uNight));
         k = mix(k, mix(cloud, uLight, .7), smoothstep(.64, .68 + .1 * uInk, f) * cl * mix(.75, .12, uNight));
         // and gold leaf, once there's gold: laid on in torn sheets, along the edges of the clouds
-        if(uSky.x * uInk > 0.){
+        if(uSky.x * uInk > 0. && f > .46){
           float torn = fbm(q * 3.4 + 11.), leaf = smoothstep(.60, .64, f + (torn - .5) * .26) * smoothstep(.36, .52, noise(q * 9.) * .5 + torn * .5);
           k = mix(k, mix(vec3(.97, .76, .34), vec3(1., .90, .62), torn), leaf * uSky.x * uInk * smoothstep(.03, .14, d.y) * smoothstep(.09, .16, sd) * mix(.60, .10, uNight) * (1. - uRain));
         }
@@ -383,10 +398,33 @@ const SKY = /* glsl */ `
         k = mix(k, skyBase(d), uRain * .45 * smoothstep(.3, .1, d.y));
         k = mix(k, uHor, exp(-max(d.y, 0.) * 70.) * .6);
         k = mix(k, far_(d), smoothstep(0., -.03, d.y));
-        k = mix(k, far_(d), uFog * .96 * smoothstep(.62, .06, d.y));
+        k = mix(k, far_(d), uFog * .96 * smoothstep(.62, .06, d.y) * (1. - .5 * uInk));
+        if(uInk > 0. && d.y < .42) k = mix(k, far_(d), veil(d, 400.) * uInk);
         return k;
       }
 `;
+
+/** How thick the mist is all the way round us, at each of the four distances `veil` looks for it. */
+export function banksMaterial() {
+  return new THREE.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    uniforms: { uTime: U.uTime, uBlown: U.uBlown, uBack: U.uBack, uEye: { value: new THREE.Vector2() } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+    fragmentShader: /* glsl */ `
+      uniform float uTime, uBack; uniform vec2 uBlown, uEye; varying vec2 vUv; ${NOISE}
+      void main(){
+        float u = vUv.x; vec2 d = u < .5 ? vec2(1. - 4. * u, 0.) : vec2(4. * u - 3., 0.);
+        d.y = (1. - abs(d.x)) * (u < .5 ? 1. : -1.); d = normalize(d);
+        vec4 t = vec4(34., 66., 112., 176.), n;
+        for(int i=0;i<4;i++){
+          vec2 q = uEye + d * (t[i] + uBack) - uBlown * .45;
+          n[i] = noise(q * .0135 + float(i) * 7.3) * .66 + noise(q * .047 + vec2(0., uTime * .016)) * .34;
+        }
+        gl_FragColor = n;
+      }`,
+  });
+}
 
 /** Air for solid things. Seen from high up, at the rim, they dissolve into exactly what is behind them. */
 const DISTANCE = /* glsl */ `
@@ -407,7 +445,7 @@ const VERT = /* glsl */ `
   uniform float uTime, uSwim;
   varying vec3 vP, vN, vC; varying float vG, vS, vW; varying vec2 vB;
   varying vec3 vLocal;
-  ${NOISE} ${WIND}
+  uniform vec2 uBlown; ${NOISE} ${WIND}
   void main(){
     vec3 p = position;
     vLocal = position;
@@ -566,7 +604,7 @@ const FRAG = /* glsl */ `
           float lawn = earth * smoothstep(.50, .78, n.y + brush * .3) * smoothstep(.8, 2.2, vLocal.y);
           leaf = max(leaf, lawn * .62); straw *= 1. - lawn * .45;
           // on anything steeper it's moss, and comes in patches
-          leaf *= mix(1., smoothstep(.34, .66, noise(p.xz * .7 + p.y * vec2(.55, .4)) * .7 + noise(p.xz * 2.3 + p.y * 1.7) * .3 + (n.y - .66) * 1.5), earth);
+          if(leaf > .02 && n.y < .97) leaf *= mix(1., smoothstep(.34, .66, noise(p.xz * .7 + p.y * vec2(.55, .4)) * .7 + noise(p.xz * 2.3 + p.y * 1.7) * .3 + (n.y - .66) * 1.5), earth);
         #endif
         vec4 q = back * vec4(leaf * (1. - rock) * 1.15, max(straw * (1. - rock), foot), rock, bloom_);
         q.xyz *= mix(.55, 1.05, wet);
@@ -764,7 +802,7 @@ export const waterShader = {
       // its own colour, once that has come back: deep straight down and far out, and pale between
       float sea = came(2, p) * uInk * (1. - roof);
       if(sea > 0.){
-        float pool = fbm(p * .035 + g * .5 - uBlown * .004), down = smoothstep(.10, .62, v.y);
+        float pool = noise(p * .035 + g * .5) * .64 + noise(p * .11 + 9.) * .36, down = smoothstep(.10, .62, v.y);
         float deep_ = max(down * .8, smoothstep(40., 190., dist) * .75) + (pool - .5) * .9;
         vec3 blue = mix(vec3(.36, .78, .80), vec3(.03, .33, .62), clamp(deep_, 0., 1.));
         blue = mix(blue, blue * vec3(.16, .24, .34) + vec3(.0, .012, .03), uNight);
@@ -888,21 +926,30 @@ export function rainMaterial() {
     ...OVER,
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
-      attribute vec3 seed; uniform float uTime, uRain; varying float vA;
+      attribute vec3 seed; uniform float uTime, uRain, uInk; uniform vec2 uBlown; uniform vec3 uWind; varying float vA, vV;
       void main(){
         vec3 c = cameraPosition;
-        vec3 p = seed * vec3(64., 30., 64.);
-        p.y -= uTime * (24. + seed.x * 8.);
-        p.x += uTime * 2.2;
-        vec3 box_ = vec3(64., 30., 64.);
+        vec3 box_ = vec3(118., 34., 118.);
+        // it comes down with the wind behind it. In ink every drop is a line ruled from the sky, finer the further off
+        float fall = 24. + seed.x * 8.;
+        vec3 p = seed * box_;
+        p.y -= uTime * fall; p.xz += uBlown * .9;
         p = mod(p - c + box_ * .5, box_) - box_ * .5 + c;
         float far = length(p.xz - c.xz);
-        vec3 side = normalize(vec3(-(p.z - c.z), 0., p.x - c.x));
-        p += side * position.x * (.022 + far * .0011) + vec3(-.09, 1., 0.) * position.y * 1.5;
-        vA = step(seed.z, uRain) * smoothstep(7., 13., far) * smoothstep(32., 18., far) * step(0., p.y);
+        vec3 side = normalize(vec3(-(p.z - c.z), 0., p.x - c.x)), along = normalize(vec3(-uWind.x * 6.5, 28., -uWind.y * 6.5));
+        float long_ = mix(1.5, 2.2 + seed.z * 3.4 + far * .035, uInk), wide = mix(.022 + far * .0011, .008 + far * .00085, uInk);
+        p += side * position.x * wide + along * position.y * long_;
+        vV = position.y;
+        vA = step(fract(seed.z * 7.13), uRain) * smoothstep(7., 13., far) * mix(smoothstep(32., 18., far), smoothstep(58., 34., far), uInk) * step(0., p.y);
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
       }`,
-    fragmentShader: `uniform vec3 uLight, uHor; varying float vA; void main(){ if(vA < .01) discard; gl_FragColor = vec4(mix(uHor, uLight, .6) * 1.08, vA * .42); }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uLight, uHor, uShade; uniform float uInk, uNight; varying float vA, vV;
+      void main(){
+        if(vA < .01) discard;
+        vec3 k = mix(mix(uHor, uLight, .6) * 1.08, mix(mix(uShade, uHor, .18), uLight * .8, uNight), uInk);
+        gl_FragColor = vec4(k, vA * mix(.42, mix(.50, .34, uNight) * (1. - .6 * vV), uInk));
+      }`,
   });
 }
 
@@ -1009,7 +1056,7 @@ export function fleckMaterial(colour) {
     ...OVER,
     vertexShader: /* glsl */ `
       attribute float seed; uniform float uTime, uPx; varying float vA, vR, vF, vSeed; varying vec3 vP;
-      ${NOISE} ${WIND}
+      uniform vec2 uBlown; ${NOISE} ${WIND}
       void main(){
         vec3 c = cameraPosition; vec2 box_ = vec2(92.);
         float own = fract(seed * 91.7), quick = .92 + own * .22;
