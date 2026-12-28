@@ -52,38 +52,20 @@ export default function App() {
   const [open, setOpen] = useState(() => LETTERS.find((l) => `#${l.id}` === location.hash)?.id ?? null); // aidenzhou.dev/#work
   const [sound, setSound] = useState(false);
   const [sailed, setSailed] = useState(false);
-  const [whisper, setWhisper] = useState("");
   const [ending, setEnding] = useState(false);
   const [land, setLand] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let s;
-    let timer;
-    const say = (text) => {
-      clearTimeout(timer);
-      setWhisper(text);
-      timer = setTimeout(() => setWhisper(""), 6500);
-    };
     try {
       s = new Sea(mount.current, {
         letter: (id) => {
           setOpen(id);
           setSailed(true); // the title makes way for what happens when it's closed
         },
-        sail: () => {
-          setSailed(true);
-          if (s.memory.read.length < LETTERS.length) setTimeout(() => say("The cat knows where the letters are."), 2500);
-        },
+        sail: () => setSailed(true),
         land: setLand,
-        ashore: () => {
-          const zoom = matchMedia("(pointer: coarse)").matches ? "pinch" : "scroll";
-          if (!s.memory.zoomed) say(`Drag to look around, ${zoom} to stand further back.`);
-          else if (!s.memory.looked) say("Drag to look around. Hold still to sail on.");
-          else setWhisper("");
-        },
-        door: () => setWhisper(""),
-        say,
         ending: (on) => {
           setEnding(on);
           if (on) setSailed(true);
@@ -109,7 +91,6 @@ export default function App() {
       setFailed(true);
     }
     return () => {
-      clearTimeout(timer);
       s?.dispose();
       sea.current = null;
     };
@@ -194,11 +175,7 @@ export default function App() {
             Resume
           </a>
         </nav>
-        <p className="hold">Hold anywhere to sail</p>
       </header>
-      <p className={whisper ? "whisper" : "whisper away"} role="status">
-        {whisper}
-      </p>
       <button
         type="button"
         className={land ? "land" : "land away"}

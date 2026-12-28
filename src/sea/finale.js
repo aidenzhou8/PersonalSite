@@ -336,7 +336,6 @@ export class Finale {
     sea.drop(sea.x, sea.z, 2.4);
     sea.sound.chord([-5, 0, 4, 7], 0.1, 0.3);
     sea.roost = { ...V(), wide: 2.6 };
-    if (!sea.memory.looked) sea.on.say?.("Drag to look around.");
     sea.wind.burst(sea.x, sea.z);
     if (this.inky) {
       P.U.uFlood.value.set(sea.x, sea.z, -40, 1);
@@ -438,8 +437,6 @@ export class Finale {
     const { sea } = this;
     sea.sound.chord([-5, 0, 4, 7, 9, 12, 14], 0.1, 0.16);
     sea.sound.meow();
-    if (this.inky) return; // it needs no words
-    sea.on.say?.(this.count < ORDER.length ? "You were sailing around it all along. Some of its lights are still waiting to be found." : "You were sailing around it all along.");
   }
 
   descend() {
@@ -577,7 +574,7 @@ export class Finale {
     const { fall, tilt } = this.plot;
     this.gaze = damp(this.gaze ?? 0, this.phase === "fall" ? smoothstep(this.t, fall * 0.3, fall * 0.5) * (1 - smoothstep(this.t, fall * 0.8, fall)) : 0, 1.2, dt);
     // beside the whale, then so far off that it's a small thing going round a large one
-    const focus = V(boat.x, boat.y + lerp(1.6, 0, smoothstep(c, 0, 0.3)), boat.z).lerp(this.centre.clone().setZ(this.centre.z + (this.inky ? 2 : 15)), r * (this.inky ? 0.8 : 1)); // leaving room for any words underneath
+    const focus = V(boat.x, boat.y + lerp(1.6, 0, smoothstep(c, 0, 0.3)), boat.z).lerp(this.centre.clone().setZ(this.centre.z + (this.inky ? 2 : 15)), r * (this.inky ? 0.8 : 1));
     const dive = Math.max(0, -this.pitch); // its tail comes up as its nose goes down: stay clear
     const ride = lerp(13, 56, smoothstep(c, 0.02, 0.4)) + dive * 24;
     const dist = (r > 0 ? Math.exp(lerp(Math.log(ride), Math.log(this.far), r)) : ride) * lerp(clamp(sea.zoomed, 0.9, 1.7), clamp(sea.zoomed, 0.9, 1.15), r);

@@ -22,9 +22,7 @@
   color: #37323f;
 }
 .sea.ink .title,
-.sea.ink .title p,
 .sea.ink .title nav,
-.sea.ink .whisper,
 .sea.ink .edge {
   text-shadow: 0 0 14px rgb(255 246 230 / 0.75);
 }
@@ -58,11 +56,6 @@
   font-weight: 300;
   line-height: 1;
 }
-.title p {
-  margin-top: 1rem;
-  font-size: 1.15rem;
-}
-.title p,
 .title nav {
   text-shadow: 0 0 3px rgb(70 35 75 / 0.35), 0 1px 12px rgb(60 30 70 / 0.6);
 }
@@ -78,22 +71,6 @@
   line-height: 1.2;
   pointer-events: auto;
 }
-/* the hint sits down by the boat, where the Go ashore button will be */
-.title .hold {
-  position: fixed;
-  bottom: 5.5rem;
-  left: 0;
-  right: 0;
-  margin: 0;
-  font-style: italic;
-}
-@media (min-width: 60rem) and (min-height: 30.01rem) {
-  .title .hold {
-    bottom: 8.9rem;
-    left: calc(50% + 8.5rem);
-    right: auto;
-  }
-}
 /* a phone on its side */
 @media (max-height: 30rem) and (min-width: 34rem) {
   .title {
@@ -102,21 +79,12 @@
   .title h1 {
     font-size: 2.6rem;
   }
-  .title p {
-    margin-top: 0.4rem;
-    font-size: 1rem;
-  }
   .title nav {
     margin-top: 0;
   }
   .title nav > * {
     padding: 0.55rem 0.6rem;
     font-size: 1.1rem;
-  }
-  .title .hold {
-    bottom: calc(max(1.4rem, env(safe-area-inset-bottom)) + 0.55rem);
-    left: 8.2rem;
-    right: auto;
   }
 }
 /* a phone held upright: one line of links */
@@ -135,18 +103,6 @@
   pointer-events: none;
 }
 
-.whisper {
-  position: absolute;
-  bottom: 5.5rem;
-  left: 1rem;
-  right: 1rem;
-  text-align: center;
-  font-size: 1.15rem;
-  font-style: italic;
-  pointer-events: none;
-  text-shadow: 0 1px 14px rgb(40 25 60 / 0.6);
-  transition: opacity 1.4s ease;
-}
 .away {
   opacity: 0;
 }
@@ -177,10 +133,6 @@
     color: var(--red);
   }
 }
-/* words make room for it */
-.sea:has(.land:not(.away)) .whisper {
-  bottom: 8.6rem;
-}
 /* on a wide screen the boat sits lower, and there's room beside it */
 @media (min-width: 60rem) and (min-height: 30.01rem) {
   .land {
@@ -190,9 +142,6 @@
   }
   .land.away {
     transform: translateY(0.6rem);
-  }
-  .sea:has(.land:not(.away)) .whisper {
-    bottom: 5.5rem;
   }
 }
 
@@ -277,9 +226,6 @@
     bottom: max(1.2rem, env(safe-area-inset-bottom));
     left: 8.2rem;
     transform: none;
-  }
-  .sea:has(.land:not(.away)) .whisper {
-    bottom: 5.5rem;
   }
 }
 .edge input:active {

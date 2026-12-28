@@ -189,7 +189,6 @@ export class Cat {
     this.thing = thing;
     this.queue = path;
     this.state = "going";
-    this.sea.on.ashore?.();
   }
 
   comeBack() {

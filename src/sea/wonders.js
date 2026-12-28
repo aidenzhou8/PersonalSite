@@ -12,13 +12,6 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const FIRST = ["falls", "peak", "sheep", "deer", "harp"];
-const CLUES = {
-  falls: "The cat hears water falling",
-  peak: "There's a mountain the cat would like to climb",
-  sheep: "Somewhere there are sheep looking up at the clouds",
-  deer: "There are hills where the fireflies gather after dark",
-  harp: "The wind is humming between some towers",
-};
 
 export class Wonders {
   /** `found`: what Sea made for each name in the chart. */
@@ -27,7 +20,6 @@ export class Wonders {
     this.at = Object.fromEntries(Object.entries(found).map(([id, f]) => [id, f.t]));
     this.rand = T.rng(77);
     this.indoors = 0;
-    this.clue = 55;
     this.level = { falls: { level: 0, pan: 0 }, wind: 0 };
     this.makeCave(found.falls);
     this.makePeak(found.peak);
@@ -41,13 +33,11 @@ export class Wonders {
     return this.sea.memory.awake.includes(id);
   }
 
-  wake(id, words) {
+  wake(id) {
     const { sea } = this;
-    if (words) sea.on.say?.(words);
     if (this.awake(id)) return;
     sea.remember({ awake: [...sea.memory.awake, id] });
     sea.sound.chord([0, 4, 7, 9, 12, 14], 0.1, 0.14);
-    this.clue = Math.max(this.clue, sea.time + 80);
     this.stir = sea.time + 14;
   }
 
@@ -67,19 +57,6 @@ export class Wonders {
     this.deer(dt, night);
     this.harp(dt, night);
     this.turtle(dt, night);
-    this.hint();
-  }
-
-  /** Every so often, if there's something still to find, the cat has an idea about it. */
-  hint() {
-    const { sea } = this;
-    if (sea.time < this.clue || !sea.moved || sea.away || sea.paused || sea.cat.ashore) return;
-    this.clue = sea.time + 110;
-    const left = FIRST.filter((id) => !this.awake(id)).map((id) => ({ id, ...this.to(this.at[id]) })).sort((a, b) => a.d - b.d);
-    if (!left.length || left[0].d < 60) return;
-    const { id, dx, dz } = left[0];
-    const a = near(Math.atan2(-dx, -dz) - sea.heading);
-    sea.on.say?.(`${CLUES[id]}, ${Math.abs(a) < 0.5 ? "straight ahead" : Math.abs(a) > 2.4 ? "somewhere behind you" : a > 0 ? "off to the left" : "off to the right"}.`);
   }
 
   // ------------------------------------------------- the cave under the falls
@@ -151,7 +128,7 @@ export class Wonders {
     this.glowIn.material.opacity = this.lit * (0.16 + 0.03 * Math.sin(sea.time * 1.7)) * sea.seen(t.group);
     if (inside && this.lit > 0.72 && !this.shown) {
       this.shown = true;
-      this.wake("falls", "Somebody painted you here, a long time ago.");
+      this.wake("falls");
     }
     if (!inside && d > 60) this.shown = false;
     // the ending can't start in here
@@ -242,7 +219,7 @@ export class Wonders {
         sea.sound.slide(116, 208, 5.6, 0.05);
       }
       if (at(7)) this.rise();
-      if (at(16)) this.wake("peak", "It has been waiting for someone to call.");
+      if (at(16)) this.wake("peak");
     }
     // after that, some evenings, you can see it from the water
     if (this.awake("peak") && !this.elder.visible && !sea.away && this.to(t).d < 190 && sea.time > (this.again ?? 25)) this.rise();
@@ -369,7 +346,7 @@ export class Wonders {
           q.v.set(q.v.x * 1.15, 7.5, q.v.z * 1.15);
           sea.sound.baa(1.1 + q.k * 0.07, 0.05);
           sea.sound.pluck(q.k + 4, 0.09, { len: 4 });
-          if (this.sheep.every((o) => o.state === "sky")) this.wake("sheep", "So that's where clouds come from.");
+          if (this.sheep.every((o) => o.state === "sky")) this.wake("sheep");
         }
       } else {
         q.up = Math.min(1, q.up + dt * 0.3);
@@ -436,10 +413,6 @@ export class Wonders {
     const u = stag.material.uniforms;
     // how much of the view there is to either side: not much, on a phone
     const wide = Math.min(1, Math.atan(Math.tan((sea.fov * Math.PI) / 360) * sea.camera.aspect) / 0.6);
-    if (!dark && d < 46 && !this.awake("deer") && !this.told && sea.cat.state !== "going" && !sea.away) {
-      this.told = true;
-      sea.on.say?.("The grass here is full of fireflies, asleep. Come back after dark.");
-    }
     if (!stag.visible) {
       const known = this.awake("deer");
       if (!dark || (!known && d > 58)) return;
@@ -473,7 +446,7 @@ export class Wonders {
       const was = h.form;
       h.form = clamp(h.form + (dark ? dt / 6.5 : -dt / 7), 0, 1);
       if (was < 0.12 && h.form >= 0.12) sea.sound.chord([5, 7, 9, 10, 12, 14, 15], 0.07, 0.55);
-      if (was < 1 && h.form >= 1) this.wake("deer", this.awake("deer") ? null : "It will walk with you until morning.");
+      if (was < 1 && h.form >= 1) this.wake("deer");
     }
     if (!dark && h.form <= 0.02 && h.fade < 0.03) {
       stag.visible = false;
@@ -585,8 +558,7 @@ export class Wonders {
         sea.drop(sea.x, sea.z, 1.8);
         if (this.played.has(s)) continue;
         this.played.add(s);
-        if (this.played.size === 3) this.wake("harp", "The towers remember their tune now.");
-        else if (!woken && this.played.size < 3) sea.on.say?.(this.played.size === 1 ? "The strings are still in tune. Try another gap." : "One more.");
+        if (this.played.size === 3) this.wake("harp");
       }
     // when nobody's playing, the wind does
     if (d < 120 && Math.random() < dt * (woken ? 0.9 : 0.4)) {
@@ -662,7 +634,6 @@ export class Wonders {
         this.felt = true;
         sea.sound.slide(41, 52, 7, 0.2);
         sea.nudge(1.6);
-        sea.on.say?.("Something large has just woken up. One of the islands by where you started isn't quite where it was.");
       }
       if (d > 62) return;
       b.waking = 0.001;
@@ -678,7 +649,7 @@ export class Wonders {
         sea.drop(t.group.position.x + Math.cos(a) * 11, t.group.position.z + Math.sin(a) * 11, 1.8);
       }
       if (b.open >= 1) {
-        this.wake("turtle", "It was never an island. Let the cat ashore, and it will take you somewhere.");
+        this.wake("turtle");
         sea.sound.chord([-5, 0, 2, 5, 7, 10, 12, 15], 0.12, 0.24);
       }
     }
@@ -717,8 +688,6 @@ export class Wonders {
       b.goal = next.find((q) => this.to(q).d > 55) ?? next[0];
       if (!b.goal) seen.clear();
       sea.sound.slide(62, 88, 4, 0.12);
-      if (!this.rode) sea.on.say?.("Rest. It knows the way.");
-      this.rode = true;
     }
     const pos = [t.x, t.z];
     let gx;

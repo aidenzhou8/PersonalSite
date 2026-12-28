@@ -772,7 +772,6 @@ export class Sea {
         const look = this.away ? this.finale.look : this.look;
         look.yaw -= mx * 1.5 * Math.min(1, this.camera.aspect);
         look.up = THREE.MathUtils.clamp(look.up - my * 9, this.away ? -14 : -2.4, 12);
-        if (!this.memory.looked) this.remember({ looked: true });
       }
       // the sun crosses from right to left as the day goes on
       if (p.sky) {
@@ -812,7 +811,6 @@ export class Sea {
   zoomBy(k) {
     if (this.paused) return;
     this.zoom = THREE.MathUtils.clamp(this.zoom * k, 0.62, 5);
-    if (!this.memory.zoomed && this.zoom > 1.2) this.remember({ zoomed: true });
   }
 
   overOrb(x, y) {
@@ -1300,7 +1298,6 @@ export class Sea {
       this.afloat = this.afloat ? 0 : 1;
       this.hourGoal = this.hour + 0.5;
       this.sound.chord([-5, 0, 2, 4, 7, 9, 12], 0.12, 0.2);
-      this.on.door?.();
     }
     D.side = side;
 
