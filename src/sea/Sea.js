@@ -1319,13 +1319,13 @@ export class Sea {
     const fx = -Math.sin(this.heading);
     const fz = -Math.cos(this.heading);
 
-    // By day the whale keeps to the water. At night it doesn't.
+    // The whale keeps to the water until the ending. After that, some nights are spent out of it.
     const w = this.whale;
     this.pod ||= new THREE.Vector3(0, 0, -62);
     this.pod.x = damp(this.pod.x, this.x + fx * 62, 0.16, dt);
     this.pod.z = damp(this.pod.z, this.z + fz * 62, 0.16, dt);
     w.a += dt * 0.085;
-    const aloft = THREE.MathUtils.smoothstep(night, 0.35, 0.9);
+    const aloft = this.memory.finished ? THREE.MathUtils.smoothstep(night, 0.35, 0.9) : 0;
     if (!this.finale?.carry(w)) {
       w.rise = this.finale ? damp(w.rise ?? -5, -20, 0.42, dt) : damp(w.rise ?? -5, aloft ? 25 * aloft + Math.sin(t * 0.21) * 5 : -4.6 + Math.sin(t * 0.33) * 4.4, 0.3, dt);
       const old = w.position.clone();
