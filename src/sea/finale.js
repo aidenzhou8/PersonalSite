@@ -316,8 +316,15 @@ export class Finale {
   quiet(dt, t) {
     this.sea.stars.fade = smoothstep(t, 0, 7);
     while (this.queue.length && t > 1 + (this.count - this.queue.length) * 1.2) this.kindle();
+    this.paint(smoothstep(t, 1, 12));
     if (t > 8 && !this.told) this.tell();
     if (t > 22) this.finish();
+  }
+
+  /** If it's been in ink until now, this is where it's all painted in. */
+  paint(k) {
+    this.inked ??= this.sea.ink;
+    if (this.inked) this.sea.ink = this.inked * (1 - k);
   }
 
   call(dt, t) {
@@ -333,6 +340,7 @@ export class Finale {
     sea.sound.chord([-5, 0, 4, 7], 0.1, 0.3);
     sea.roost = { ...V(), wide: 2.6 };
     if (!sea.memory.looked) sea.on.say?.("Drag to look around.");
+    sea.wind.burst(sea.x, sea.z);
     this.enter("rise");
   }
 
@@ -383,6 +391,7 @@ export class Finale {
     sea.stars.ground.m.uniforms.uShow.value = 1;
     while (this.queue.length && u > 0.32 + ((this.count - this.queue.length) / this.count) * 0.56) this.kindle();
     this.glow(dt);
+    this.paint(smoothstep(u, 0.05, 0.42));
     this.reveal = smoothstep(u, 0.62, 1) * 0.5;
     if (u < 1) return;
     sea.sound.whale();
@@ -462,6 +471,7 @@ export class Finale {
   finish() {
     const { sea } = this;
     sea.remember({ finished: true, sky: true });
+    this.paint(1);
     sea.stars.fade = 1;
     sea.stars.ground.g.visible = false;
     sea.roost = null;

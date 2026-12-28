@@ -10,6 +10,7 @@ import { Cat, feeler, stroll } from "./cat";
 import { Rig } from "./rig";
 import { Finale, Stars } from "./finale";
 import { keep, recall } from "./memory";
+import { Wind } from "./wind";
 import { Wonders } from "./wonders";
 
 // The sea is a torus: sail far enough in any direction and you come home.
@@ -95,7 +96,7 @@ export class Sea {
     this.ripples = Array.from({ length: P.RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
     this.ripple = 0;
     this.water = new Reflector(new THREE.PlaneGeometry(1500, 1500), { shader: P.waterShader, textureWidth: 1024, textureHeight: 640, multisample: 0 });
-    Object.assign(this.water.material.uniforms, P.U, { uRipples: { value: this.ripples } });
+    Object.assign(this.water.material.uniforms, P.U, { uRipples: { value: this.ripples }, uPigment: { value: Object.values(P.PIGMENTS) } });
     this.water.rotation.x = -Math.PI / 2;
     // The reflection is made before the picture is begun. Left to itself it's made halfway through, and
     // a picture this size takes time to put aside and take up again.
@@ -118,6 +119,7 @@ export class Sea {
     this.makeCreatures();
     this.wonders = new Wonders(this, this.found);
     this.stars = new Stars(this);
+    this.wind = new Wind(this);
     this.rain = this.mesh(T.rainGeometry(), P.rainMaterial());
     this.rain.frustumCulled = false;
     this.rain.visible = false;
@@ -636,6 +638,7 @@ export class Sea {
       [b.t.x, b.t.z] = b.home;
     }
     this.remember({ read: [], finished: false });
+    if (this.began) this.ink = this.began;
   }
 
   nearestLetter() {
@@ -1001,6 +1004,7 @@ export class Sea {
     this.on.hour?.(((this.hour % 1) + 1) % 1);
 
     if (!this.paused) this.finale?.update(dt);
+    this.wind.update(dt, night);
     this.sail(dt);
     this.moveWorld(dt, night);
     this.moveCreatures(dt, night);
@@ -1009,7 +1013,7 @@ export class Sea {
     this.moveCamera(dt);
     this.finale?.film(dt, goal);
     this.stars.update(night, dt);
-    if (this.sound.on) this.sound.tick(time, this.speed, night, this.score(), this.wx.rain, this.wonders.level);
+    if (this.sound.on) this.sound.tick(time, this.speed, night, this.score(), this.wx.rain, this.wonders.level, this.wind.level);
   }
 
   /** How loudly each landmark plays from here. Once visited, it never quite falls silent. */
@@ -1091,7 +1095,10 @@ export class Sea {
       }
     }
     const dock = go ? null : this.cat.landing;
-    this.speed = damp(this.speed, go * 11, go ? 0.9 : dock ? 2.6 : 0.55, dt);
+    // running before the wind she's a little quicker
+    const w = this.wind;
+    const with_ = -Math.sin(this.heading) * Math.cos(w.turn) - Math.cos(this.heading) * Math.sin(w.turn);
+    this.speed = damp(this.speed, go * 11 * (1 + 0.16 * with_ * Math.min(1, w.level)), go ? 0.9 : dock ? 2.6 : 0.55, dt);
     this.turn = damp(this.turn || 0, turn * 0.85, 2.4, dt);
     this.heading += this.turn * dt;
     this.x -= Math.sin(this.heading) * this.speed * dt;
@@ -1142,11 +1149,14 @@ export class Sea {
 
     const t = this.time;
     const b = this.boat;
+    // and across it, she leans
+    const across = Math.cos(this.heading) * Math.cos(w.turn) - Math.sin(this.heading) * Math.sin(w.turn);
+    this.lean = damp(this.lean ?? 0, -across * Math.min(1.2, w.level) * 0.085 * (1 - P.U.uStill.value), 2, dt);
     // a cat landing in a paper boat is felt
     this.dipV = (this.dipV ?? 0) + (-(this.dip ?? 0) * 60 - (this.dipV ?? 0) * 4.5) * dt;
     this.dip = (this.dip ?? 0) + this.dipV * dt;
     b.position.set(this.x, 0.02 + Math.sin(t * 1.5) * 0.07 * (1 - P.U.uStill.value * 0.7) + this.dip + alt, this.z);
-    b.rotation.set(-this.dip * 0.5 + Math.sin(t * 1.1) * 0.025 + this.speed * 0.006 + (this.finale?.pitch ?? 0), this.heading, Math.sin(t * 1.3) * 0.045 + this.turn * 0.17 + (this.finale?.bank ?? 0));
+    b.rotation.set(-this.dip * 0.5 + Math.sin(t * 1.1) * 0.025 + this.speed * 0.006 + (this.finale?.pitch ?? 0), this.heading, Math.sin(t * 1.3) * 0.045 + this.turn * 0.17 + this.lean + (this.finale?.bank ?? 0));
 
     for (const q of this.bottles) {
       const d = Math.hypot(wrap(q.t.x - this.x), wrap(q.t.z - this.z));

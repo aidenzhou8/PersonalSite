@@ -298,15 +298,17 @@ export class Sound {
   }
 
   /** Called every frame: the sea breathes, and now and then a few notes drift by. */
-  tick(time, speed, night, near, rain, { falls, wind } = {}) {
+  tick(time, speed, night, near, rain, { falls, wind } = {}, gust = 0) {
     if (!this.on) return;
     const now = this.ctx.currentTime;
     if (falls) {
       this.roar.gain.setTargetAtTime(falls.level * 0.34, now, 0.5);
       this.roar.pan.setTargetAtTime(falls.pan, now, 0.3);
       this.roar.tone.setTargetAtTime(500 + falls.level * 1500, now, 0.5);
-      this.wind.gain.setTargetAtTime(wind * (0.5 + 0.2 * Math.sin(time * 0.7)), now, 0.6);
-      this.wind.tone.setTargetAtTime(480 + 170 * Math.sin(time * 0.43) + 90 * Math.sin(time * 1.1), now, 0.5);
+      // always a breath of it, and more when a gust comes by
+      const air = Math.min(1.5, gust);
+      this.wind.gain.setTargetAtTime(wind * (0.5 + 0.2 * Math.sin(time * 0.7)) + air * 0.05, now, 0.6);
+      this.wind.tone.setTargetAtTime(480 + air * 260 + 170 * Math.sin(time * 0.43) + 90 * Math.sin(time * 1.1), now, 0.5);
     }
     this.sea.gain.setTargetAtTime(0.12 + 0.05 * Math.sin(time * 0.5) + speed * 0.012, now, 0.3);
     this.lp.frequency.setTargetAtTime(340 + speed * 55, now, 0.4);

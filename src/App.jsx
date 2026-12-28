@@ -107,7 +107,7 @@ export default function App() {
       });
       sea.current = s;
       if (import.meta.env.DEV) window.sea = s;
-      if (new URLSearchParams(location.search).has("ink")) s.ink = P.U.uInk.value = 1;
+      if (new URLSearchParams(location.search).has("ink")) s.ink = s.began = P.U.uInk.value = 1;
       const kind = new URLSearchParams(location.search).get("weather");
       if (kind) s.brew(kind, 1e6);
       if (new URLSearchParams(location.search).has("ending")) s.end(Object.keys(s.marks)); // a preview, with everything lit
