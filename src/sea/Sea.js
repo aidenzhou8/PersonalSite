@@ -68,7 +68,17 @@ export class Sea {
     this.paper.uniforms.tDepth.value = this.target.depthTexture;
     this.paper.uniforms.tScene.value = this.target.texture;
     this.paperScene = new THREE.Scene();
-    this.paperScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.paper));
+    this.sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.paper);
+    this.paperScene.add(this.sheet);
+    // the outlines, for ink: found first, then softened from side to side
+    this.edges = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.soft = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.edge = P.edgeMaterial();
+    this.edge.uniforms.tDepth.value = this.target.depthTexture;
+    this.edge.uniforms.tScene.value = this.target.texture;
+    this.soften = P.softenMaterial();
+    this.soften.uniforms.tLine.value = this.edges.texture;
+    this.paper.uniforms.tLine.value = this.soft.texture;
     this.paperCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
     this.solid = P.gouache();
@@ -905,8 +915,12 @@ export class Sea {
     this.target.setSize(W, H);
     const mirror = this.phone ? 0.6 : 0.8;
     this.water.getRenderTarget().setSize(Math.round(W * mirror), Math.round(H * mirror));
-    this.paper.uniforms.uPixel.value.set(1 / W, 1 / H);
-    this.paper.uniforms.uScale.value = Math.max(0.62, this.ratio * 0.62);
+    this.edges.setSize(W, H);
+    this.soft.setSize(W, H);
+    for (const m of [this.paper, this.edge, this.soften]) {
+      m.uniforms.uPixel.value.set(1 / W, 1 / H);
+      m.uniforms.uScale.value = Math.max(0.62, this.ratio * 0.62);
+    }
     this.paper.uniforms.uTooth.value = Math.max(0.75, this.ratio * 0.85);
     this.drifts.forEach((m) => (m.uniforms.uPx.value = H));
     this.camera.aspect = w / h;
@@ -939,16 +953,26 @@ export class Sea {
     this.render();
   }
 
+  /** Covers a whole picture with one material. */
+  press(material, target) {
+    this.sheet.material = material;
+    this.renderer.setRenderTarget(target);
+    this.renderer.render(this.paperScene, this.paperCam);
+  }
+
   render() {
     this.reflect();
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(this.scene, this.camera);
-    this.renderer.setRenderTarget(null);
-    const { uInv, uLean } = this.paper.uniforms;
-    uInv.value.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
-    tmp.copy(P.U.uKey.value).transformDirection(this.camera.matrixWorldInverse);
-    uLean.value.set(tmp.x, tmp.y).normalize();
-    this.renderer.render(this.paperScene, this.paperCam);
+    if (P.U.uInk.value > 0) {
+      const { uInv, uLean } = this.edge.uniforms;
+      uInv.value.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
+      tmp.copy(P.U.uKey.value).transformDirection(this.camera.matrixWorldInverse);
+      uLean.value.set(tmp.x, tmp.y).normalize();
+      this.press(this.edge, this.edges);
+      this.press(this.soften, this.soft);
+    }
+    this.press(this.paper, null);
   }
 
   update(dt) {
@@ -1416,7 +1440,7 @@ export class Sea {
       o.geometry?.dispose();
       o.material?.dispose?.();
     });
-    this.target.dispose();
+    for (const t of [this.target, this.edges, this.soft]) t.dispose();
     this.water.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

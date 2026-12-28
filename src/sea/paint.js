@@ -516,8 +516,15 @@ const FRAG = /* glsl */ `
     float g = clamp(max(vG, 0.) * uNight + uLit, 0., 1.);
     k = mix(k, vec3(1., .82, .5), g);
     k = distant(k, vP);
-    // how much of an outline it's to be given: see paperMaterial
-    gl_FragColor = vec4(k, clamp(1. + vB.y, 0., 1.));
+    // What outline it's to be given: see edgeMaterial. Nothing is none at all, and 1 is one that goes by the
+    // place it's in. Things that move bring their own with them, from .1 to .5, or it would change as they go.
+    float line = clamp(1. + vB.y, 0., 1.);
+    #ifndef STONE
+      line *= .1 + .4 * noise(vLocal.xz * .9 + vLocal.y * vec2(.7, .5) + 3.);
+    #else
+      if(line < .99) line *= .45; // a light touch, the same all round
+    #endif
+    gl_FragColor = vec4(k, line);
   }
 `;
 
@@ -1018,6 +1025,107 @@ export function deerMaterial() {
   });
 }
 
+// How far an outline is softened to either side while it's being worked out, in brush widths.
+const SPREAD = "1.75";
+
+/**
+ * Finds every place where something stands in front of something else, for the outlines in ink. Each is a
+ * step between two neighbouring pixels, and is shared between them. Nothing here is a plain yes or no: what
+ * only just counts as an edge gets a line that only just shows, or lines would blink as we go by.
+ * Out: edges across, edges up, and (times both of those) how wide the line is and how wet.
+ */
+export function edgeMaterial() {
+  return new THREE.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 },
+      uBack: U.uBack, uFog: U.uFog, uRain: U.uRain,
+      uInv: { value: new THREE.Matrix4() }, // from the picture back out into the world
+      uLean: { value: new THREE.Vector2() }, // which way the light comes across the picture
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tScene, tDepth; uniform vec2 uPixel, uLean; uniform float uScale, uBack, uFog, uRain; uniform mat4 uInv; varying vec2 vUv;
+      float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+      float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+      // one over the distance, which changes evenly across anything flat
+      float nigh(vec2 uv){ return (1400.3 - (texture2D(tDepth, uv).r * 2. - 1.) * 1399.7) / 840.; }
+      float near, own; vec2 at, to;
+      // four pixels in a row, and the step between the middle two
+      float edge(float a, float b, float c, float e, vec2 uv, vec2 o){
+        float jump = abs(c - b), over = jump - max(abs(b - a), abs(e - c)), n = max(b, c), d = 1. / n;
+        float gap = mix(.3, 2.8, smoothstep(9., 80., d)) * b * c;
+        if(over < gap * .5) return 0.;
+        float s = smoothstep(.5, 1.7, over / gap);
+        // small folds in the ground are drawn faintly
+        s *= mix(1., smoothstep(.7, 4.5, 1. / min(b, c) - d), smoothstep(8., 20., d - uBack));
+        vec2 in_ = c > b ? o : -o, me = c > b ? uv + o : uv;
+        // Leaves, wool and rope are never outlined: they say so in the picture's alpha. A blade narrower than a
+        // pixel is blended with what's behind it, though, and could be taken for something that moves.
+        float mine = texture2D(tScene, me + in_).a, says = min(texture2D(tScene, me).a, mine);
+        s *= smoothstep(.02, .1, says);
+        // so then, and far off, anything thinner than the brush goes without
+        float slim = smoothstep(.35, .75, (n - nigh(me + in_ * 3.2 * uScale)) / jump);
+        s *= 1. - slim * max(smoothstep(14., 42., d - uBack), smoothstep(.98, .9, says));
+        to -= in_ / uPixel * s;
+        if(n > near){ near = n; at = me; own = mine; }
+        return s;
+      }
+      void main(){
+        vec2 x = vec2(uPixel.x, 0.), y = vec2(0., uPixel.y);
+        float c = nigh(vUv), l = nigh(vUv - x), r = nigh(vUv + x), d = nigh(vUv - y), u = nigh(vUv + y);
+        gl_FragColor = vec4(0.);
+        // most of the picture isn't near an edge at all
+        if(max(max(abs(l - c), abs(r - c)), max(abs(u - c), abs(d - c))) < .12 * c * c) return;
+        float ll = nigh(vUv - x * 2.), rr = nigh(vUv + x * 2.), dd = nigh(vUv - y * 2.), uu = nigh(vUv + y * 2.);
+        near = 0.; own = 1.; at = vUv; to = vec2(0.);
+        float h = edge(ll, l, c, r, vUv - x, x) + edge(l, c, r, rr, vUv, x);
+        float v = edge(dd, d, c, u, vUv - y, y) + edge(d, c, u, uu, vUv, y);
+        if(h + v < .004) return;
+        float far = 1. / near - uBack;
+        vec4 w = uInv * vec4(vec3(at, texture2D(tDepth, at).r) * 2. - 1., 1.); w /= w.w;
+        // How wide the brush goes, and where it has run dry, belongs to the place on the thing itself. Far
+        // things take a coarser pattern, but one fades into the other: stretched, it would slide along them.
+        vec2 place = vec2(w.x + w.y * .6, w.z - w.y * .75);
+        float coarse = smoothstep(18., 60., 1. / near);
+        float wide = mix(noise(place * .62), noise(place * .17 + 5.), coarse);
+        // what moves has brought its own
+        float goes = smoothstep(.75, .55, own);
+        wide = mix(wide, clamp((own - .1) / .4, 0., 1.), goes);
+        wide = clamp(wide * 1.25 - .12 + .32 * dot(normalize(to + .0001), uLean), .06, 1.);
+        float wet = mix(noise(place * 1.7 + 7.), noise(place * .5 + 11.), coarse);
+        wet = mix(.35, 1., max(goes, smoothstep(.10, .48, wet + wide * .4)));
+        wide *= mix(1., .55, smoothstep(24., 110., far));
+        // in fog the washes go first, and leave the drawing
+        wet *= 1. - max(uFog * .72, uRain * .35) * smoothstep(20., 100., 1. / near);
+        // far off, a thing's feet are bare paper (see recede), and a line there would have nothing to belong to
+        wet *= (1. - exp(-max(w.y - 1.6, 0.) * .55) * smoothstep(38., 80., far)) * smoothstep(150., 95., far);
+        gl_FragColor = vec4(h, v, (h + v) * wide, (h + v) * wet) * .5;
+      }`,
+  });
+}
+
+/** Softens the edges from side to side. The paper does the other direction itself. */
+export function softenMaterial() {
+  return new THREE.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    uniforms: { tLine: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tLine; uniform vec2 uPixel; uniform float uScale; varying vec2 vUv;
+      void main(){
+        float wide = ${SPREAD} * uScale, all = 0.; vec4 s = vec4(0.);
+        for(int i=-3;i<=3;i++){
+          float o = float(i) * 2. - sign(float(i)) * .5, g = exp(-o * o / (2. * wide * wide)) * (i == 0 ? 1. : 2.);
+          s += texture2D(tLine, vUv + vec2(o * uPixel.x, 0.)) * g; all += g;
+        }
+        gl_FragColor = s / all;
+      }`,
+  });
+}
+
 /** Final pass: a Kuwahara filter (pools colour into brush marks) plus paper tooth, and in ink, the line. */
 export function paperMaterial() {
   return new THREE.ShaderMaterial({
@@ -1025,13 +1133,11 @@ export function paperMaterial() {
     depthWrite: false,
     uniforms: {
       tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 }, uTooth: { value: 1 },
-      uInk: U.uInk, uNight: U.uNight, uShade: U.uShade, uBack: U.uBack, uFog: U.uFog, uRain: U.uRain,
-      uInv: { value: new THREE.Matrix4() }, // from the picture back out into the world
-      uLean: { value: new THREE.Vector2() }, // which way the light comes across the picture
+      uInk: U.uInk, uNight: U.uNight, uShade: U.uShade, tLine: { value: null },
     },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D tScene, tDepth; uniform vec2 uPixel, uLean; uniform float uScale, uTooth, uInk, uNight, uBack, uFog, uRain; uniform vec3 uShade; uniform mat4 uInv; varying vec2 vUv;
+      uniform sampler2D tScene, tDepth, tLine; uniform vec2 uPixel; uniform float uScale, uTooth, uInk, uNight; uniform vec3 uShade; varying vec2 vUv;
       float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
       vec3 best; float low, brush;
@@ -1044,47 +1150,22 @@ export function paperMaterial() {
         m /= 9.; q = abs(q/9. - m*m); float v = q.r + q.g + q.b;
         if(v < low){ low = v; best = m; }
       }
-      // one over the distance, which changes evenly across anything flat
-      float nigh(vec2 uv){ return (1400.3 - (texture2D(tDepth, uv).r * 2. - 1.) * 1399.7) / 840.; }
-      // A line where something stands in front of something else. How much of a small circle is taken up
-      // by the nearer thing says how close its edge is; how wide the line is there, and whether the brush
-      // has run dry, is decided by the place on the thing itself, so the line stays put as we move.
+      // The outlines have been found already (see edgeMaterial) and softened from side to side. Softening
+      // them up and down as well makes of them a smooth hill along every edge, and how high up it we are
+      // says how far off the edge is, to much less than a pixel.
       float stroke(vec2 uv){
-        float here = nigh(uv), near = here, deep = here, hits = 0., past = 0.; vec2 at = uv, to = vec2(0.);
-        for(int i=0;i<8;i++){
-          float n = float(i), a = n * 1.1781, r = 7. * uScale * sqrt((n + .7) / 7.7);
-          vec2 o = vec2(cos(a), sin(a)), q = o * r * uPixel;
-          float u = nigh(uv + q), v = nigh(uv - q), bend = u + v - 2. * here;
-          deep = min(deep, min(u, v));
-          float d = 1. / max(u, v), gap = mix(.3, 2.8, smoothstep(9., 80., d)) * max(u, v) * here;
-          if(bend > gap * .8){
-            if(u - here > gap){ hits++; to += o; if(u > near){ near = u; at = uv + q; } }
-            if(v - here > gap){ hits++; to -= o; if(v > near){ near = v; at = uv - q; } }
-          } else if(bend < -gap * .8){
-            // and just inside the edge, so that no paper shows between the line and the wash
-            if(here - u > gap){ past++; to -= o; }
-            if(here - v > gap){ past++; to += o; }
-          }
+        float wide = ${SPREAD} * uScale, all = 0.; vec4 s = vec4(0.);
+        for(int i=-3;i<=3;i++){
+          float o = float(i) * 2. - sign(float(i)) * .5, g = exp(-o * o / (2. * wide * wide)) * (i == 0 ? 1. : 2.);
+          s += texture2D(tLine, uv + vec2(0., o * uPixel.y)) * g; all += g;
         }
-        if(hits + past < .5) return 0.;
-        if(past > hits) hits = max(0., past - 2.5);
-        float d = 1. / near;
-        vec4 w = uInv * vec4(vec3(at, texture2D(tDepth, at).r) * 2. - 1., 1.); w /= w.w;
-        float fine = mix(1.4, .2, smoothstep(10., 70., d));
-        vec2 place = vec2(w.x + w.y * .6, w.z - w.y * .75);
-        float wide = noise(place * fine) * 1.5 - .28 + .36 * dot(normalize(to + .0001), uLean);
-        wide = clamp(wide, 0., 1.) * mix(.62, 1., smoothstep(120., 20., d - uBack));
-        // far off, anything thinner than the brush (a rope, a blade of grass) goes without
-        float t = mix(.46, mix(.07, .19, smoothstep(28., 75., d - uBack)), wide);
-        float line = smoothstep(t - .06, t + .10, hits / 16.);
-        line *= mix(1., smoothstep(.9, 4., 1. / deep - d), smoothstep(8., 20., d - uBack));
-        float dry = smoothstep(.16, .46, noise(place * fine * 6. + 7.) + wide * .45);
-        // in fog the washes go first, and leave the drawing
-        float faint = 1. - max(uFog * .72, uRain * .35) * smoothstep(20., 100., d);
-        // far off, a thing's feet are bare paper (see recede), and a line there would have nothing to belong to
-        float foot = exp(-max(w.y - 1.6, 0.) * .55) * smoothstep(38., 80., d - uBack);
-        // and leaves, wool and rope are never outlined: they say so in the picture's alpha
-        return line * (1. - foot) * mix(.25, 1., dry) * smoothstep(.02, .16, wide) * smoothstep(150., 95., d - uBack) * faint * clamp(texture2D(tScene, at).a, 0., 1.);
+        s /= all;
+        float sum = s.x + s.y;
+        if(sum < .002) return 0.;
+        // edges that run across and edges that run up are counted apart, so a slanting one comes out no fainter
+        float high = length(s.xy) * wide * 2.5066, off = wide * sqrt(max(0., -2. * log(min(high, 1.))));
+        float half_ = s.z / sum * 2.5 * uScale;
+        return smoothstep(half_ + .8, half_ - .8, off) * smoothstep(.1, .9, half_) * s.w / sum;
       }
       void main(){
         vec2 px = vUv / uPixel / uScale;
@@ -1092,12 +1173,12 @@ export function paperMaterial() {
         float z = texture2D(tDepth, vUv).r * 2. - 1.;
         float dist = 2. * .3 * 1400. / (1400.3 - z * 1399.7);
         brush = mix(1., .45, smoothstep(25., 130., dist));
-        // the hand is never perfectly steady
-        vec2 uv = vUv + (vec2(noise(px*.07), noise(px*.07+90.)) - .5) * uPixel * uScale * 3.2 * brush;
+        // the hand is never perfectly steady (but in ink that shows as lines that squirm when we move)
+        vec2 uv = vUv + (vec2(noise(px*.07), noise(px*.07+90.)) - .5) * uPixel * uScale * 3.2 * brush * (1. - uInk);
         low = 1e5; best = vec3(0.);
         sector(uv, vec2(1.,1.)); sector(uv, vec2(-1.,1.)); sector(uv, vec2(1.,-1.)); sector(uv, vec2(-1.,-1.));
         vec3 k = mix(best, texture2D(tScene, uv).rgb, .12);
-        if(uInk > 0.) k = mix(k, uShade * mix(.42, .3, uNight), stroke(uv) * uInk * .9);
+        if(uInk > 0.) k = mix(k, uShade * mix(.42, .3, uNight), stroke(vUv) * uInk * .9);
         px = vUv / uPixel / uTooth;
         float tooth = noise(px*.85)*.5 + noise(px*vec2(.22,.9))*.3 + hash(floor(px))*.2;
         k *= 1. + (tooth - .5) * mix(.11, .12, uInk);
