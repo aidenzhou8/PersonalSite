@@ -10,6 +10,7 @@ import { Cat, feeler, stroll } from "./cat";
 import { Rig } from "./rig";
 import { Finale, Stars } from "./finale";
 import { keep, recall } from "./memory";
+import { Trail } from "./trail";
 import { Wind } from "./wind";
 import { Wonders } from "./wonders";
 
@@ -124,6 +125,7 @@ export class Sea {
     this.wonders = new Wonders(this, this.found);
     this.stars = new Stars(this);
     this.wind = new Wind(this);
+    this.trail = new Trail(this);
     this.rain = this.mesh(T.rainGeometry(this.phone ? 2200 : 5200), P.rainMaterial());
     this.rain.frustumCulled = false;
     this.rain.visible = false;
@@ -977,6 +979,7 @@ export class Sea {
       this.bank.uniforms.uEye.value.set(this.camera.position.x, this.camera.position.z);
       this.press(this.bank, this.banks);
     }
+    this.trail.draw();
     this.reflect();
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(this.scene, this.camera);
@@ -1407,8 +1410,9 @@ export class Sea {
       const off = near(this.camYaw - Math.atan2(this.x - w.x, this.z - w.z));
       const room = Math.min(0.42, this.camera.aspect * 0.35);
       want = this.camYaw - off + THREE.MathUtils.clamp(off, -room, room);
-      // never so far round that we would be standing inside the island
-      look.yaw = THREE.MathUtils.clamp(look.yaw, -1.4 - off, 1.4 - off);
+      // never so far round that we would be standing inside the island, unless we're up above it all
+      const free = 1.4 + 1.9 * THREE.MathUtils.smoothstep(this.follow ?? 0, 0.5, 0.95) * THREE.MathUtils.smoothstep(w.y, 34, 48);
+      look.yaw = THREE.MathUtils.clamp(look.yaw, -free - off, free - off);
     } else {
       look.yaw = damp(look.yaw, 0, 1.6, dt);
       look.up = damp(look.up, 0, 1.6, dt);
@@ -1539,6 +1543,7 @@ export class Sea {
       o.material?.dispose?.();
     });
     for (const t of [this.target, this.edges, this.soft, this.banks]) t.dispose();
+    this.trail.dispose();
     this.water.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

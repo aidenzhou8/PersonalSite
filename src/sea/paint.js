@@ -63,6 +63,8 @@ export const U = {
   uGuest: { value: new THREE.Vector4(0, 0, 0, 0) },
   // how near each point of the sea is to a shore
   uShore: { value: null },
+  uTrail: { value: null }, // when the boat was last at each point of it: see trail.js
+  uOver: { value: null }, // the same, very roughly: where clouds should draw aside
   uAloft: { value: 0 },
   uFine: { value: 1 }, // whether there's time to paint what's close in separate dabs
   uBack: { value: 0 }, // how much further back than usual the camera is standing
@@ -240,7 +242,7 @@ const FOG = /* glsl */ `
     vec3 d = wp - cameraPosition; float dist = reach(d); d = normalize(d);
     float f = 1. - exp(-pow(dist / 150., 1.7));
     f += .28 * exp(-max(wp.y,0.) * .22) * smoothstep(25., 120., dist);
-    f *= 1. - .6 * uStill;
+    f *= (1. - .6 * uStill) * (1. - .6 * keep);
     f = max(min(f, 1.), smoothstep(mix(215., 90., clamp(cameraPosition.y / 160., 0., 1.)), 268., dist));
     return murk(mix(col, far_(d), f), d, dist);
   }
@@ -403,6 +405,47 @@ const SKY = /* glsl */ `
         return k;
       }
 `;
+
+// how long a line drawn on the sea takes to dry away, in seconds
+const DRIES = 260;
+
+/**
+ * One stroke of the boat's, onto the map of the sea. What's kept is when it was drawn: first for the line itself,
+ * where away from the middle counts as longer ago, so that it dries from the edges in; and then when the
+ * water it was thinned with will have crept out as far as here. The latest of everything drawn is what stays.
+ */
+export function trailMaterial() {
+  return new THREE.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    transparent: true,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.MaxEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor,
+    uniforms: { uTime: U.uTime, uFrom: { value: new THREE.Vector2() }, uTo: { value: new THREE.Vector2() }, uMove: { value: new THREE.Vector2() }, uSpan: { value: 560 }, uGone: { value: 0 }, uWide: { value: 1 }, uReach: { value: 5 } },
+    vertexShader: /* glsl */ `
+      uniform vec2 uFrom, uTo, uMove; uniform float uSpan, uReach; varying vec2 vP;
+      void main(){
+        vec2 low = min(uFrom, uTo) - uReach, high = max(uFrom, uTo) + uReach;
+        vP = mix(low, high, position.xy * .5 + .5);
+        gl_Position = vec4((vP + uMove) / uSpan * 2. - 1., 0., 1.);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec2 uFrom, uTo; uniform float uTime, uGone, uWide, uReach; varying vec2 vP; ${NOISE}
+      void main(){
+        vec2 go = uTo - uFrom, at = vP - uFrom; float k = clamp(dot(at, go) / max(dot(go, go), 1e-4), 0., 1.);
+        float r = length(at - go * k), s = uGone + k * length(go);
+        if(uReach > 9.){ gl_FragColor = vec4(r > uReach ? -9999. : uTime - max(0., r - 4.) / uReach * ${(DRIES * 1.6).toFixed(1)}); return; }
+        // the hand presses harder in some places than in others
+        float wide = uWide * (.62 + .62 * noise(vec2(s * .16, 3.)) + .22 * noise(vec2(s * .7, 9.)));
+        float line = uTime - max(0., r - wide * .42) / (wide * .62) * ${DRIES.toFixed(1)};
+        float creep = max(0., r - wide * .5), wash = uTime + creep * creep * 24.;
+        if(r > 4.8) discard;
+        gl_FragColor = vec4(line, r < 1.2 + wide * 2.2 ? wash : -9999., 0., 1.);
+      }`,
+  });
+}
 
 /** How thick the mist is all the way round us, at each of the four distances `veil` looks for it. */
 export function banksMaterial() {
@@ -733,7 +776,7 @@ export const waterShader = {
   fragmentShader: /* glsl */ `
     ${COMMON} ${FOG} ${WIND}
     uniform vec3 uPigment[5]; uniform vec4 uLamp[${LAMPS}];
-    uniform sampler2D tDiffuse, uShore; uniform vec4 uRipples[${RIPPLES}]; uniform vec4 uGuest, uDen; uniform vec3 uDenWay;
+    uniform sampler2D tDiffuse, uShore, uTrail; uniform vec4 uRipples[${RIPPLES}]; uniform vec4 uGuest, uDen; uniform vec3 uDenWay;
     varying vec4 vUv; varying vec3 vP;
     // Short strokes of the brush lying on the water, each across our view of it. They swell, and go.
     float marks(vec2 p, float cell, float dist, float seed, float more){
@@ -831,6 +874,25 @@ export const waterShader = {
         float m = max(marks(p, 3.1, dist, 3., blown * .34) * smoothstep(46., 22., dist), marks(p, 7.3, dist, 51., blown * .2) * smoothstep(120., 60., dist));
         k = mix(k, mix(uShade, uLight, uNight * .4), uInk * m * .5 * (1. - roof) * (1. - uStill) * (1. - smoothstep(.05, .3, shore)));
       }
+      vec4 inked = vec4(0.);
+      if(uInk > 0. && uStill < 1.){
+        // The line the boat has drawn: ink by day, and light by night. It goes on wet and dark, creeps outwards
+        // as a pale wash, and dries away from the edges in.
+        vec2 drawn = texture2D(uTrail, (p + g * .55) / 560.).rg;
+        float age = (uTime - drawn.x) / ${DRIES.toFixed(1)}, since = uTime - drawn.y;
+        // seen from far off it's drawn with a wider brush, or it would be too thin to see
+        float room = 1. + dist * .009;
+        if(age < room || (since > 0. && since < ${DRIES.toFixed(1)})){
+          float hair = noise(p * 1.9 + 60.) * .55 + noise(p * 5.3) * .45, far = smoothstep(30., 110., dist);
+          hair = mix(hair, .5, far);
+          float line = smoothstep(room, room * .72, age + (hair - .5) * .55) * mix(.86, .30, smoothstep(.0, .9, age / room));
+          float wash = since > 0. ? smoothstep(0., 14. + max(since, 0.) * .5, since + .01) * (1. - smoothstep(10., ${DRIES.toFixed(1)} * .5, since)) * (.6 + .5 * noise(p * .7 + 20.)) : 0.;
+          vec3 wet = mix(uShade * .55, uLight * vec3(.84, .92, 1.), uNight);
+          k = mix(k, mix(k, wet, mix(.26, .09, uNight)), wash * uInk * (1. - uStill));
+          inked = vec4(wet, line * uInk * (1. - uStill) * mix(.74, .60, uNight));
+          k = mix(k, inked.rgb, inked.a);
+        }
+      }
       // the road of light
       vec3 src = uNight > .5 ? uMoon : uSun;
       float road = smoothstep(.965, .9995, dot(-normalize(v.xz), normalize(src.xz)));
@@ -877,7 +939,11 @@ export const waterShader = {
         float spark = smoothstep(.34, 0., length(fract(sp) - .5)) * step(.7, r) * (.5 + .5 * sin(uTime * 2. + r * 40.));
         k = mix(k, vec3(.30, .74, .80), body * .62) + vec3(.7, .95, 1.) * spark * body * .7;
       }
-      gl_FragColor = vec4(air(k, vP), 1.);
+      keep = min(sea, 1.) * smoothstep(12., 60., cameraPosition.y); // from up there it's blue a long way out
+      k = air(k, vP);
+      // from high up, what's been drawn can still be read when the sea around it has gone to bare paper
+      if(inked.a > 0.) k = mix(k, mix(uHor, inked.rgb, .74), inked.a * smoothstep(24., 60., cameraPosition.y) * smoothstep(330., 200., dist));
+      gl_FragColor = vec4(k, 1.);
     }`,
 };
 
@@ -1263,11 +1329,19 @@ export function cloudsMaterial() {
     side: THREE.DoubleSide,
     vertexShader: `attribute float layer; varying float vL; varying vec3 vP; void main(){ vL = layer; vec4 w = modelMatrix * vec4(position, 1.); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
-      ${COMMON} uniform float uShow; varying float vL; varying vec3 vP;
+      ${COMMON} uniform float uShow; uniform sampler2D uOver; varying float vL; varying vec3 vP;
       void main(){
         vec3 d = vP - cameraPosition; float dist = length(d); d /= dist;
         vec2 p = vP.xz * .021 + uTime * vec2(.006, .003);
         float n = fbm(p + noise(p * 2.3 + 7.) * .5), up = .26 + vL * .30;
+        if(uInk > 0. && d.y < -.02){
+          // in ink they open over anything that's been drawn on the sea, as seen from here
+          vec2 below = cameraPosition.xz - d.xz * cameraPosition.y / d.y;
+          float since = (uTime - texture2D(uOver, below / 560.).r) / ${DRIES.toFixed(1)};
+          // raggedly, where they're thin already, with a few wisps left hanging in the gap
+          float rag = (noise(vP.xz * .045 + 3.) - .5) * .8 + (noise(vP.xz * .13 + uTime * .02) - .5) * .4;
+          up += uInk * smoothstep(1.15, .30, since + (n - .5) * 1.3 + rag) * .62;
+        }
         float a = smoothstep(up, up + .09, n);
         if(a * uShow < .01) discard;
         // which side of the billow this is, from how fast it thickens towards the light
