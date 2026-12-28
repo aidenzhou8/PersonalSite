@@ -19,7 +19,7 @@ const HOURS = [
 
 // the same hours on paper, in ink: grey washes, and what warmth the paper has
 const INK = [
-  { top: c("#04060c"), mid: c("#0d131c"), hor: c("#2b3743"), light: c("#e4ebe9"), shade: c("#0b1018"), night: 1 },
+  { top: c("#020309"), mid: c("#070b13"), hor: c("#1b2632"), light: c("#eaf0ec"), shade: c("#05080e"), night: 1 },
   { top: c("#dbe2e4"), mid: c("#f6e9da"), hor: c("#fef1de"), light: c("#fffaf0"), shade: c("#55545f"), night: 0 },
   { top: c("#d3e0df"), mid: c("#f0f1e7"), hor: c("#fbf7ec"), light: c("#fffef8"), shade: c("#505b60"), night: 0 },
   { top: c("#d9cfd0"), mid: c("#f6e5d1"), hor: c("#feefd9"), light: c("#fff7e8"), shade: c("#48424f"), night: 0 },
@@ -27,7 +27,7 @@ const INK = [
 
 // what the sky turns to once its colour has come back
 const ROSE = [
-  { top: c("#0b1136"), mid: c("#20255a"), hor: c("#6b4f78") },
+  { top: c("#070a26"), mid: c("#161a48"), hor: c("#54406a") },
   { top: c("#a3c2de"), mid: c("#f4bfc6"), hor: c("#ffcfa8") },
   { top: c("#9ccfe0"), mid: c("#dcebe2"), hor: c("#fdd8cc") },
   { top: c("#958bc2"), mid: c("#f29a9b"), hor: c("#ffb783") },
@@ -36,6 +36,7 @@ const ROSE = [
 /** The colours the letters bring back to the ink, in the order the letters are in: see came() below. */
 export const PIGMENTS = { hello: c("#3f9d72"), work: c("#f0b03c"), papers: c("#2f7fb8"), writing: c("#ee6f8e"), chess: c("#2d6f9c") };
 
+export const LAMPS = 8;
 export const U = {
   uTime: { value: 0 },
   uInk: { value: 0 }, // 0 painted in gouache, 1 in ink
@@ -72,6 +73,7 @@ export const U = {
   uBurst: { value: new THREE.Vector4(0, 0, 0, 0) },
   // the colours that have come back to the ink. Each spreads from its letter: x, z, how far it's got, how much
   uBloom: { value: Object.keys(PIGMENTS).map(() => new THREE.Vector4(0, 0, 0, 0)) },
+  uLamp: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4(0, -99, 0, 0)) }, // the nearest lights at night: x, y, z, how bright
   uSky: { value: new THREE.Vector4(0, 0, 0, 0) }, // and how far they've got up the sky: gold, blue, rose, rock
 };
 
@@ -126,7 +128,7 @@ export function setHour(t) {
   U.uSun.value.set(Math.cos(a) * 0.4 + 0.3, Math.sin(a) * 0.4, -1).normalize();
   U.uMoon.value.set(-Math.cos(a) * 0.4 + 0.3, -Math.sin(a) * 0.4, -1).normalize();
   const src = U.uNight.value > 0.5 ? U.uMoon.value : U.uSun.value;
-  U.uKey.value.set(src.x * 2 + 0.25, Math.max(src.y, 0) + 0.5, 0.35).normalize();
+  U.uKey.value.set(src.x * 2 + 0.25, Math.max(src.y, 0) + 0.5, THREE.MathUtils.lerp(0.35, -0.5, ink * U.uNight.value)).normalize();
 }
 
 /** For anything see-through: laid over the picture without touching its alpha, which is spoken for. */
@@ -171,7 +173,10 @@ const COMMON = /* glsl */ `
     k = mix(k, uTop, smoothstep(.12, .7, h));
     float g = max(dot(d, uSun), 0.);
     k = mix(k, uLight, pow(g, 14.) * .6 * (1.-uNight));
-    k = mix(k, uLight, pow(max(dot(d,uMoon),0.), 40.) * .28 * uNight);
+    float m = max(dot(d, uMoon), 0.);
+    k = mix(k, uLight, pow(m, 40.) * .28 * uNight);
+    // in ink all the light there is at night lies low, on the mist under the moon
+    k = mix(k, uLight, uInk * uNight * pow(max(dot(normalize(d.xz + .0001), normalize(uMoon.xz)), 0.), 7.) * exp(-h * 9.) * .20);
     return k;
   }
   // what lies past the edge of sight; when the sea is still, it mirrors the sky all the way down
@@ -338,7 +343,7 @@ const SKY = /* glsl */ `
         float md = acos(clamp(dot(d, uMoon), -1., 1.));
         float moonUp = smoothstep(.15, .7, uNight) * (1. - uRain * .9);
         vec3 moon = mix(vec3(.98, .96, .87), vec3(.80, .84, .86), smoothstep(.5, .62, fbm(d.xy * 26. + 3.)));
-        k += uLight * uInk * moonUp * (exp(-md * 11.) * .34 + exp(-md * 3.) * .10);
+        k += uLight * uInk * moonUp * (exp(-md * 11.) * .36 + exp(-md * 3.6) * .09);
         k = mix(k, moon, smoothstep(.061, .057, md) * moonUp);
 
         if(d.y > .01){
@@ -431,7 +436,7 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   ${COMMON} ${SKY} ${DISTANCE}
-  uniform float uLit, uGrain, uCloud, uInside, uFine;
+  uniform float uLit, uGrain, uCloud, uInside, uFine; uniform vec4 uLamp[${LAMPS}];
   varying vec3 vP, vN, vC, vLocal; varying float vG, vS, vW; varying vec2 vB;
   #ifdef STONE
     varying vec4 vApart;
@@ -608,6 +613,21 @@ const FRAG = /* glsl */ `
       laid = mix(laid, high, smoothstep(.50, .74, x)) * (1. + brush * .35) * (1. - pull * .5);
       k = mix(k, laid, has * uInk * .92);
     }
+    if(uInk * uNight > .01){
+      float dusky = uInk * uNight; vec3 e = (cameraPosition - vP) / away;
+      // moonlight catches whatever turns away from us towards it
+      float brink = pow(max(0., 1. - abs(dot(n, e))), 2.6) * smoothstep(-.15, .65, dot(n, normalize(vec3(uMoon.x, uMoon.y + .35, uMoon.z))));
+      k += uLight * brink * (1. - leafy * .6) * .46 * dusky * (.6 + brush);
+      // and lamps light what's near them
+      vec3 of = mix(a, mix(vec3(dot(vC, vec3(.3, .55, .15))), vC, 1.3), .55), warm = vec3(0.);
+      for(int i=0;i<${LAMPS};i++){
+        vec3 to = uLamp[i].xyz - vP; float d2 = dot(to, to);
+        if(uLamp[i].w <= 0. || d2 > 1100.) continue;
+        float in_ = 1. - d2 / 1100.;
+        warm += mix(vec3(1., .40, .12), vec3(1., .70, .34), 1. / (1. + d2 * .03)) * uLamp[i].w * in_ * in_ / (1. + d2 * .045) * (.25 + .75 * max(dot(n, to / sqrt(d2 + .01)), 0.));
+      }
+      k += of * warm * 1.5 * dusky * (1. + brush * .8);
+    }
     #ifdef SWIM
       vec2 sp = vLocal.zy * 1.5 + vLocal.x * .6;
       float star = smoothstep(.36, .0, length(fract(sp) - .5 - (hash(floor(sp)) - .5) * .5)) * step(.62, hash(floor(sp) + 3.));
@@ -674,7 +694,7 @@ export const waterShader = {
     void main(){ vUv = textureMatrix * vec4(position,1.); vec4 w = modelMatrix*vec4(position,1.); vP = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
   fragmentShader: /* glsl */ `
     ${COMMON} ${FOG} ${WIND}
-    uniform vec3 uPigment[5];
+    uniform vec3 uPigment[5]; uniform vec4 uLamp[${LAMPS}];
     uniform sampler2D tDiffuse, uShore; uniform vec4 uRipples[${RIPPLES}]; uniform vec4 uGuest, uDen; uniform vec3 uDenWay;
     varying vec4 vUv; varying vec3 vP;
     // Short strokes of the brush lying on the water, each across our view of it. They swell, and go.
@@ -734,6 +754,7 @@ export const waterShader = {
       if(uInk > 0.){
         // the sea is mostly paper. What stands in it is told by a few broken strokes
         vec3 bare = mix(mix(uHor, uLight, .35), mix(uMid, uShade, .22), smoothstep(60., 3., dist) * .5);
+        bare = mix(bare, mix(uTop, uHor, .10 + .55 * smoothstep(8., 130., dist)), uNight);
         float dry = noise(p * .55 + g * 2.) * .6 + noise(p * 1.7 + 30. + uTime * .05) * .4;
         float told = smoothstep(.32, .62, dry) * mix(.56, .36, smoothstep(20., 90., dist));
         told *= smoothstep(.04, .34, length(refl - skyBase(normalize(vec3(-v.x, v.y, -v.z)))));
@@ -785,6 +806,21 @@ export const waterShader = {
         vec3 glow = mix(mix(vec3(.94, .30, .16), vec3(1., .72, .28), came(1, p) * .7), uLight, uNight);
         k = mix(k, glow, uInk * in_ * (1. - roof) * smoothstep(.52, .60, n) * mix(.72, .62, uNight) * smoothstep(-.08, .06, src.y) * (1. - max(uRain, uFog) * .9) * (1. - uStill * .85));
         road *= 1. - uInk;
+        // every lamp has a road of its own, long and broken, and a pool of light at its foot
+        if(uNight > .02) for(int i=0;i<${LAMPS};i++){
+          vec4 l = uLamp[i]; if(l.w <= 0.) continue;
+          vec2 to = l.xz - cameraPosition.xz; float far = length(to); to /= max(far, .01);
+          float al2 = dot(rel, to), la2 = dot(rel, vec2(-to.y, to.x)), under = length(p - l.xz);
+          float glowing = exp(-under * under / (5. + l.y * 5.)) * .13;
+          float wide = .30 + al2 * .016;
+          if(al2 > 0. && abs(la2) < wide * 2.4){
+            // brightest where a mirror would put it, and drawn out towards us and away
+            float mid = far * cameraPosition.y / (cameraPosition.y + l.y), way = (al2 - mid) / (al2 > mid ? far * .10 + 2. : far * .34 + 3.);
+            float w2 = dot(p, to), n2 = mix(noise(vec2(la2 * .9 + l.x, w2 * 1.5 - uTime * .4)), noise(vec2(la2 * .4 + l.z, w2 * .42 - uTime * .14)), smoothstep(16., 60., al2));
+            glowing += exp(-way * way) * smoothstep(1., .25, abs(la2) / wide + (n2 - .5) * 1.1) * smoothstep(.40, .56, n2) * .85;
+          }
+          k += mix(vec3(1., .44, .14), vec3(1., .74, .40), min(1., glowing)) * glowing * l.w * uInk * uNight * (1. - uFog * .7) * (1. - roof);
+        }
       }
       k = mix(k, uLight, road * gl * .72 * (1. - uStill * .85) * smoothstep(-.08, .06, src.y) * (1. - max(uRain, uFog) * .85));
       k += ring * mix(uLight * .20, vec3(.22, .85, .78), uNight) * .85 * (1. - uInk);
@@ -1251,13 +1287,13 @@ export function edgeMaterial() {
     depthWrite: false,
     uniforms: {
       tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 },
-      uBack: U.uBack, uFog: U.uFog, uRain: U.uRain,
+      uBack: U.uBack, uFog: U.uFog, uRain: U.uRain, uNight: U.uNight,
       uInv: { value: new THREE.Matrix4() }, // from the picture back out into the world
       uLean: { value: new THREE.Vector2() }, // which way the light comes across the picture
     },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D tScene, tDepth; uniform vec2 uPixel, uLean; uniform float uScale, uBack, uFog, uRain; uniform mat4 uInv; varying vec2 vUv;
+      uniform sampler2D tScene, tDepth; uniform vec2 uPixel, uLean; uniform float uScale, uBack, uFog, uRain, uNight; uniform mat4 uInv; varying vec2 vUv;
       float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
       // one over the distance, which changes evenly across anything flat
@@ -1307,6 +1343,8 @@ export function edgeMaterial() {
         wide = clamp(wide * 1.25 - .12 + .32 * dot(normalize(to + .0001), uLean), .06, 1.);
         float wet = mix(noise(place * 1.7 + 7.), noise(place * .5 + 11.), coarse);
         wet = mix(.35, 1., max(goes, smoothstep(.10, .48, wet + wide * .4)));
+        // at night the drawing is done in moonlight, on the sides that face it
+        wet *= mix(1., smoothstep(-.25, .65, dot(normalize(to + .0001), uLean)), uNight * (1. - goes));
         wide *= mix(1., .55, smoothstep(24., 110., far));
         // in fog the washes go first, and leave the drawing
         wet *= 1. - max(uFog * .72, uRain * .35) * smoothstep(20., 100., 1. / near);
@@ -1344,11 +1382,11 @@ export function paperMaterial() {
     depthWrite: false,
     uniforms: {
       tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 }, uTooth: { value: 1 },
-      uInk: U.uInk, uNight: U.uNight, uShade: U.uShade, tLine: { value: null },
+      uInk: U.uInk, uNight: U.uNight, uShade: U.uShade, uLight: U.uLight, tLine: { value: null },
     },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D tScene, tDepth, tLine; uniform vec2 uPixel; uniform float uScale, uTooth, uInk, uNight; uniform vec3 uShade; varying vec2 vUv;
+      uniform sampler2D tScene, tDepth, tLine; uniform vec2 uPixel; uniform float uScale, uTooth, uInk, uNight; uniform vec3 uShade, uLight; varying vec2 vUv;
       float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
       vec3 best; float low, brush;
@@ -1389,7 +1427,11 @@ export function paperMaterial() {
         low = 1e5; best = vec3(0.);
         sector(uv, vec2(1.,1.)); sector(uv, vec2(-1.,1.)); sector(uv, vec2(1.,-1.)); sector(uv, vec2(-1.,-1.));
         vec3 k = mix(best, texture2D(tScene, uv).rgb, .12);
-        if(uInk > 0.) k = mix(k, uShade * mix(.42, .3, uNight), stroke(vUv) * uInk * .9);
+        if(uInk > 0.){
+          // dark on light, and at night, light on dark
+          vec3 line = mix(uShade * mix(.42, .3, uNight), uLight * vec3(.66, .72, .80), uNight * smoothstep(.34, .20, dot(k, vec3(.3, .55, .15))));
+          k = mix(k, line, stroke(vUv) * uInk * mix(.9, .8, uNight));
+        }
         px = vUv / uPixel / uTooth;
         float tooth = noise(px*.85)*.5 + noise(px*vec2(.22,.9))*.3 + hash(floor(px))*.2;
         k *= 1. + (tooth - .5) * mix(.11, .12, uInk);

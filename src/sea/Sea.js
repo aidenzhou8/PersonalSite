@@ -1008,6 +1008,7 @@ export class Sea {
     this.sail(dt);
     this.moveWorld(dt, night);
     this.moveCreatures(dt, night);
+    this.lamps(night);
     this.wonders.update(dt, night);
     this.cat.update(dt, this.going);
     this.moveCamera(dt);
@@ -1038,6 +1039,34 @@ export class Sea {
       near[id] = { level: this.away || !this.wonders.awake(id) ? 0 : Math.max(0.1, THREE.MathUtils.smoothstep(130 - d, 0, 95)), pan: pan * 0.7 };
     }
     return near;
+  }
+
+  /** The nearest lights, for everything around them to be lit by. */
+  lamps(night) {
+    const all = [];
+    const add = (o, dx, y, dz, w) => {
+      const p = o.position ?? o;
+      const x = p.x + dx;
+      const z = p.z + dz;
+      w *= THREE.MathUtils.smoothstep(p.y + y, -0.4, 0.6); // it may have gone down behind the horizon
+      if (w > 0.01) all.push({ x, y: Math.max(0.3, p.y + y), z, w, d: Math.hypot(x - this.camera.position.x, z - this.camera.position.z) });
+    };
+    if (night > 0.02 && P.U.uInk.value > 0) {
+      const li = this.light;
+      add(this.boat, 0, 1.5, 0, 0.62);
+      add(this.marks.house.group, 0, 5.3, 3.3, 1.15);
+      add(li.t.group, 0, li.lamp.position.y, 0, li.on * 1.5);
+      for (const b of this.bottles) if (!b.read) add(b.t.group, 0, 1.1, 0, 0.62);
+      for (const l of this.lanterns) add(l.g, 0, 0.7, 0, 0.6 * Math.min(1, (this.time - l.born) / 1.5));
+      all.sort((a, b) => a.d - b.d);
+    }
+    // when there are too many, the last one in fades as the next comes near
+    const last = all[P.LAMPS]?.d ?? 1e9;
+    P.U.uLamp.value.forEach((u, k) => {
+      const l = all[k];
+      if (l) u.set(l.x, l.y, l.z, l.w * night * THREE.MathUtils.smoothstep(last - l.d, 0, 9) * THREE.MathUtils.smoothstep(255 - l.d, 0, 40));
+      else u.w = 0;
+    });
   }
 
   /** "clear", "rain", "fog" or "aurora", for a while */
