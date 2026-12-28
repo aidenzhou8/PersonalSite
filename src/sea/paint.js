@@ -61,6 +61,14 @@ export const U = {
   // for the ending: how still the sea is, and who is under it (x, z, heading, glow)
   uStill: { value: 0 },
   uGuest: { value: new THREE.Vector4(0, 0, 0, 0) },
+  // Paint spreading over the ink: where from (x, z), how far it has got, and whether it's on its way at all.
+  // Then the colours it brings; how much is still in ink, taking it all together; and how far every line the
+  // boat has ever drawn has come back.
+  uFlood: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uPaint: { value: Array.from({ length: 5 }, () => c("#000")) },
+  uMost: { value: 0 },
+  uVoyage: { value: 0 },
+  uClear: { value: 0 }, // how clean the air is, for seeing it all from above
   // how near each point of the sea is to a shore
   uShore: { value: null },
   uTrail: { value: null }, // when the boat was last at each point of it: see trail.js
@@ -97,6 +105,7 @@ const FIRST = { uTop: c("#5a63a0"), uMid: c("#e08a96"), uHor: c("#ffb27a"), uLig
 const BLUE = { uTop: c("#1f2a55"), uMid: c("#5d5f92"), uHor: c("#f0a98c"), uLight: c("#ffdcc4"), uShade: c("#2b2a4a") };
 
 const GOLD = c("#ffd98a");
+const PALETTE = ["uTop", "uMid", "uHor", "uLight", "uShade"];
 const grey = new THREE.Color();
 const wash = new THREE.Color();
 function overcast(col, k) {
@@ -115,6 +124,7 @@ export function setHour(t) {
   const h = ((t % 1) + 1) % 1;
   const first = THREE.MathUtils.smoothstep(h, 0.07, 0.17) * (1 - THREE.MathUtils.smoothstep(h, 0.26, 0.42)) * 0.8;
   for (const k in FIRST) U[k].value.lerp(FIRST[k], first);
+  if (U.uFlood.value.w > 0) PALETTE.forEach((k, i) => U.uPaint.value[i].copy(U[k].value));
   const ink = U.uInk.value;
   if (ink > 0) for (const [k, key] of [["uTop", "top"], ["uMid", "mid"], ["uHor", "hor"], ["uLight", "light"], ["uShade", "shade"]]) U[k].value.lerp(sample(t, key, wash, INK), ink);
   const { x: gold, z: rose } = U.uSky.value;
@@ -127,7 +137,7 @@ export function setHour(t) {
   overcast(U.uLight.value, wet * 0.5);
   sample(t + 0.5, "top", U.uOppTop.value);
   sample(t + 0.5, "hor", U.uOppHor.value);
-  if (ink > 0) for (const [k, key] of [["uOppTop", "top"], ["uOppHor", "hor"]]) U[k].value.lerp(sample(t + 0.5, key, wash, INK), ink);
+  if (ink > 0) for (const [k, key] of [["uOppTop", "top"], ["uOppHor", "hor"]]) U[k].value.lerp(sample(t + 0.5, key, wash, INK), U.uMost.value);
   const a = (t - 0.25) * Math.PI * 2;
   U.uSun.value.set(Math.cos(a) * 0.4 + 0.3, Math.sin(a) * 0.4, -1).normalize();
   U.uMoon.value.set(-Math.cos(a) * 0.4 + 0.3, -Math.sin(a) * 0.4, -1).normalize();
@@ -165,12 +175,38 @@ const WIND = /* glsl */ `
   float ringing(vec2 p){ float b = (length(p - uBurst.xy) - uBurst.z) / 9.; return uBurst.w * exp(-b * b); }
 `;
 
+/** How far inside the paint a place is, when it's spreading. It runs ahead in some places and hangs back in others. */
+const FLOOD = /* glsl */ `
+  uniform vec4 uFlood;
+  float within(vec2 p){ return uFlood.z - length(p - uFlood.xy) + (noise(p * .045) - .5) * 34. + (noise(p * .21) - .5) * 9. + (noise(p * .9) - .5) * 3.; }
+`;
+
 const COMMON = /* glsl */ `
-  uniform float uTime, uNight, uRain, uFog, uAurora, uBow, uStill, uAloft, uBack, uInk;
+  uniform float uTime, uNight, uRain, uFog, uAurora, uBow, uStill, uAloft, uBack, uClear, uInk;
   uniform vec3 uTop, uMid, uHor, uLight, uShade, uSun, uMoon, uKey;
   float keep = 0.; // how much of its own colour a thing holds on to, in ink, however far off it is
   ${NOISE}
   float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<4;i++){ s+=a*noise(p); p=p*2.03+vec2(17.3,9.1); a*=.5; } return s/.9375; }
+  ${FLOOD}
+  // What's in ink and what's in paint can depend on where it is. So from here on, "uInk" and the colours of the
+  // hour are what they are at the place being painted, and every main() begins by saying where that is.
+  uniform vec3 uPaint[5];
+  float inkHere, wetHere = 0.; vec3 topHere, midHere, horHere, lightHere, shadeHere;
+  void soakTo(float in_){
+    inkHere = uInk; topHere = uTop; midHere = uMid; horHere = uHor; lightHere = uLight; shadeHere = uShade;
+    if(uFlood.w <= 0.) return;
+    float k = smoothstep(0., 5., in_); wetHere = smoothstep(0., 3., in_) * smoothstep(24., 3., in_); // the pigment gathers at its edge
+    inkHere *= 1. - k;
+    topHere = mix(topHere, uPaint[0], k); midHere = mix(midHere, uPaint[1], k); horHere = mix(horHere, uPaint[2], k);
+    lightHere = mix(lightHere, uPaint[3], k); shadeHere = mix(shadeHere, uPaint[4], k);
+  }
+  void soak(vec2 p){ soakTo(uFlood.w > 0. ? within(p) : 0.); }
+  #define uInk inkHere
+  #define uTop topHere
+  #define uMid midHere
+  #define uHor horHere
+  #define uLight lightHere
+  #define uShade shadeHere
   vec3 skyBase(vec3 d){
     float h = max(d.y, 0.);
     vec3 k = mix(uHor, uMid, smoothstep(0., .24, h));
@@ -210,10 +246,11 @@ const COMMON = /* glsl */ `
   }
   // far off, things turn cool and quiet but keep their form, and stand in mist
   vec3 recede(vec3 col, vec3 d, float dist, float y){
+    keep = max(keep, uClear * (1. - uInk));
     float f = 1. - exp(-pow(dist / 180., 2.1));
     vec3 cool = mix(uHor, mix(uMid, uShade, .62), .66);
     col = mix(col, cool, f * .86 * (1. - keep * .6));
-    float mist = exp(-max(y, 0.) * .13) * smoothstep(30., 190., dist) * .8;
+    float mist = exp(-max(y, 0.) * .13) * smoothstep(30., 190., dist) * .8 * (1. - keep * (1. - uInk) * .85);
     if(uInk > 0.){
       // in ink, a thing further off is one paler wash, and its feet are bare paper
       float g = 1. - exp(-pow(dist / 125., 2.2));
@@ -242,8 +279,9 @@ const FOG = /* glsl */ `
     vec3 d = wp - cameraPosition; float dist = reach(d); d = normalize(d);
     float f = 1. - exp(-pow(dist / 150., 1.7));
     f += .28 * exp(-max(wp.y,0.) * .22) * smoothstep(25., 120., dist);
-    f *= (1. - .6 * uStill) * (1. - .6 * keep);
-    f = max(min(f, 1.), smoothstep(mix(215., 90., clamp(cameraPosition.y / 160., 0., 1.)), 268., dist));
+    float clean = uClear * (1. - uInk);
+    f *= (1. - .6 * uStill) * (1. - .6 * keep) * (1. - .6 * clean);
+    f = max(min(f, 1.), smoothstep(mix(215., mix(90., 150., clean), clamp(cameraPosition.y / 160., 0., 1.)), 268., dist));
     return murk(mix(col, far_(d), f), d, dist);
   }
 `;
@@ -551,7 +589,7 @@ const FRAG = /* glsl */ `
     float hair = noise(vec2(u * 9., down * .5 + row * 5.));
     return body * smoothstep(edge + aa, edge - .16 - aa, abs(f)) * smoothstep(.12, .52, hair + body * .3) * smoothstep(1.2, .4, aa);
   }
-  void main(){
+  void main(){ soak(vP.xz);
     #ifdef STONE
       // rock seen from within: out of the way if it's in front of us, and dark if it isn't
       if(!gl_FrontFacing && uInside > 0.){
@@ -760,6 +798,9 @@ export function skyMaterial() {
       ${COMMON} ${SKY}
       varying vec3 vP;
       void main(){
+        // it gets to the sky last, from the bottom up
+        vec3 up_ = normalize(vP - cameraPosition);
+        soakTo(uFlood.z - 190. - max(up_.y, 0.) * 260. + (uFlood.w > 0. ? fbm(up_.xz * 2.6 + up_.y * 3.) - .5 : 0.) * 80.);
         vec3 d = normalize(vP - cameraPosition);
         gl_FragColor = vec4(skyAll(d), 1.);
       }`,
@@ -776,7 +817,7 @@ export const waterShader = {
   fragmentShader: /* glsl */ `
     ${COMMON} ${FOG} ${WIND}
     uniform vec3 uPigment[5]; uniform vec4 uLamp[${LAMPS}];
-    uniform sampler2D tDiffuse, uShore, uTrail; uniform vec4 uRipples[${RIPPLES}]; uniform vec4 uGuest, uDen; uniform vec3 uDenWay;
+    uniform sampler2D tDiffuse, uShore, uTrail; uniform vec4 uRipples[${RIPPLES}]; uniform vec4 uGuest, uDen; uniform vec3 uDenWay; uniform float uVoyage;
     varying vec4 vUv; varying vec3 vP;
     // Short strokes of the brush lying on the water, each across our view of it. They swell, and go.
     float marks(vec2 p, float cell, float dist, float seed, float more){
@@ -792,7 +833,7 @@ export const waterShader = {
       float wide = (.018 + dist * .0042) * sqrt(e) * (.45 + h3), aa = dist * dist / max(cameraPosition.y, 2.) * .0007 + .004;
       return smoothstep(wide + aa, wide - aa, abs(b)) * life * (.5 + .5 * noise(vec2(a * 6., b * 9. + h * 30.)));
     }
-    void main(){
+    void main(){ soak(vP.xz);
       vec3 v = cameraPosition - vP; float dist = length(v); v /= dist;
       float near = exp(-dist * .012);
       vec2 p = vP.xz;
@@ -843,11 +884,12 @@ export const waterShader = {
         k = mix(k, vec3(.028, .03, .042) + refl * .7, roof);
       }
       // its own colour, once that has come back: deep straight down and far out, and pale between
-      float sea = came(2, p) * uInk * (1. - roof);
+      // (and in paint too, when we're looking straight down on it)
+      float above = uClear * (1. - uInk) * smoothstep(12., 50., cameraPosition.y), sea = max(came(2, p) * uInk, above) * (1. - roof);
       if(sea > 0.){
         float pool = noise(p * .035 + g * .5) * .64 + noise(p * .11 + 9.) * .36, down = smoothstep(.10, .62, v.y);
         float deep_ = max(down * .8, smoothstep(40., 190., dist) * .75) + (pool - .5) * .9;
-        vec3 blue = mix(vec3(.36, .78, .80), vec3(.03, .33, .62), clamp(deep_, 0., 1.));
+        vec3 blue = mix(vec3(.36, .78, .80), vec3(.03, .33, .62), clamp(deep_ - above * .34, 0., 1.));
         blue = mix(blue, blue * vec3(.16, .24, .34) + vec3(.0, .012, .03), uNight);
         k = mix(k, mix(blue, k * mix(blue, vec3(1.), .35) * 1.1, .30), min(sea, 1.2) * .80);
       }
@@ -862,7 +904,7 @@ export const waterShader = {
       // over sand and rock the water is shallow, and clear, and another colour
       vec2 bent = p + g * 1.6;
       float shore = texture2D(uShore, bent / 560.).r * (1. - uAloft);
-      vec3 pale = mix(mix(uHor, vec3(.33, .80, .74), .62) * uLight, vec3(.12, .44, .52), uNight);
+      vec3 pale = mix(mix(mix(uHor, vec3(.33, .80, .74), .62) * uLight, vec3(.52, .90, .84), above), vec3(.12, .44, .52), uNight);
       k = mix(k, pale, smoothstep(.05, .95, shore) * mix(.62, .42, uNight) * (1. - uInk * .85 + sea * .75) * (1. - uRain * .4) * mix(1., .5, uStill));
       float lace = shore + (noise(p * 1.3 + uTime * .12) - .5) * .20 + sin(uTime * .8 + noise(p * .12) * 9.) * .035;
       k = mix(k, mix(uHor, uLight, .75), (smoothstep(.80, .84, lace) * smoothstep(.95, .88, lace) + .5 * smoothstep(.60, .63, lace) * smoothstep(.69, .65, lace)) * .55 * near * (1. - roof * .8));
@@ -875,11 +917,16 @@ export const waterShader = {
         k = mix(k, mix(uShade, uLight, uNight * .4), uInk * m * .5 * (1. - roof) * (1. - uStill) * (1. - smoothstep(.05, .3, shore)));
       }
       vec4 inked = vec4(0.);
-      if(uInk > 0. && uStill < 1.){
+      float shown = max(uInk * (1. - uStill), uVoyage);
+      // (halfway between somewhere it's been and somewhere it hasn't, the map says nothing sensible)
+      float torn = uVoyage > 0. ? fwidth(texture2D(uTrail, (p + g * .55) / 560.).g) : 0.;
+      if(shown > 0.){
         // The line the boat has drawn: ink by day, and light by night. It goes on wet and dark, creeps outwards
         // as a pale wash, and dries away from the edges in.
         vec2 drawn = texture2D(uTrail, (p + g * .55) / 560.).rg;
         float age = (uTime - drawn.x) / ${DRIES.toFixed(1)}, since = uTime - drawn.y;
+        // for the ending it all comes back, however long ago it dried
+        if(uVoyage > 0. && drawn.y > -9000. && torn < 120.) age = mix(age, min(age, max(0., drawn.y - drawn.x) / ${DRIES.toFixed(1)}), uVoyage);
         // seen from far off it's drawn with a wider brush, or it would be too thin to see
         float room = .82 + dist * .010;
         if(age < room || (since > 0. && since < ${DRIES.toFixed(1)})){
@@ -889,8 +936,9 @@ export const waterShader = {
           line *= smoothstep(.1, 2.4, uTime - drawn.x + far * 9.) * mix(.55 + .75 * hair, 1., far); // it takes a moment to bite
           float wash = since > 0. ? smoothstep(0., 14. + max(since, 0.) * .5, since + .01) * (1. - smoothstep(10., ${DRIES.toFixed(1)} * .5, since)) * (.6 + .5 * noise(p * .7 + 20.)) : 0.;
           vec3 wet = mix(uShade * .55, uLight * vec3(.84, .92, 1.), uNight);
-          k = mix(k, mix(k, wet, mix(.26, .09, uNight)), wash * uInk * (1. - uStill));
-          inked = vec4(wet, line * uInk * (1. - uStill) * mix(.74, .60, uNight));
+          wet = mix(wet, vec3(1., .91, .68), uVoyage * (1. - uInk)); // and where the paint has been, it's gold
+          k = mix(k, mix(k, wet, mix(.26, .09, uNight)), wash * shown);
+          inked = vec4(wet, line * shown * mix(.74, .60, uNight));
           k = mix(k, inked.rgb, inked.a);
         }
       }
@@ -923,7 +971,7 @@ export const waterShader = {
           k += mix(vec3(1., .44, .14), vec3(1., .74, .40), min(1., glowing)) * glowing * l.w * uInk * uNight * (1. - uFog * .7) * (1. - roof);
         }
       }
-      k = mix(k, uLight, road * gl * .72 * (1. - uStill * .85) * smoothstep(-.08, .06, src.y) * (1. - max(uRain, uFog) * .85));
+      k = mix(k, uLight, road * gl * .72 * (1. - above * .62) * (1. - uStill * .85) * smoothstep(-.08, .06, src.y) * (1. - max(uRain, uFog) * .85));
       k += ring * mix(uLight * .20, vec3(.22, .85, .78), uNight) * .85 * (1. - uInk);
       k = mix(k, mix(uShade, uLight, max(uNight, roof)), min(ring, 1.) * uInk * mix(.4, .22, roof));
       // something very large, coming up from below
@@ -938,8 +986,10 @@ export const waterShader = {
         float body = smoothstep(1.15, .62, e) * uGuest.w;
         vec2 sp = vec2(a, b) * 1.1; float r = hash(floor(sp));
         float spark = smoothstep(.34, 0., length(fract(sp) - .5)) * step(.7, r) * (.5 + .5 * sin(uTime * 2. + r * 40.));
-        k = mix(k, vec3(.30, .74, .80), body * .62) + vec3(.7, .95, 1.) * spark * body * .7;
+        float dim = uInk * (1. - uNight);
+        k = mix(k, mix(vec3(.30, .74, .80), uShade * .8, dim), body * .62) + vec3(.7, .95, 1.) * spark * body * .7 * (1. - dim);
       }
+      k *= 1. - wetHere * vec3(.34, .24, .12);
       keep = min(sea, 1.) * smoothstep(12., 60., cameraPosition.y); // from up there it's blue a long way out
       k = air(k, vP);
       // from high up, what's been drawn can still be read when the sea around it has gone to bare paper
@@ -1028,7 +1078,7 @@ export function elsewhereMaterial() {
     vertexShader: `varying vec3 vP, vL; void main(){ vL=position; vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
     fragmentShader: /* glsl */ `
       ${COMMON} ${SKY} ${DISTANCE} uniform vec3 uOppTop, uOppHor; varying vec3 vP, vL;
-      void main(){
+      void main(){ soak(vP.xz);
         float h = vL.y / 11.;
         vec3 k = mix(uOppHor, uOppTop, smoothstep(.05, .9, h + (fbm(vL.xy*.6 + uTime*.1)-.5)*.25));
         vec2 s = vL.xy * 2.2; float r = hash(floor(s));
@@ -1060,7 +1110,7 @@ export function driftMaterial({ color, rise = false, size = 1, height = 16 }) {
       }`,
     fragmentShader: /* glsl */ `
       ${COMMON} uniform vec3 uColor; varying float vA, vR; varying vec3 vP;
-      void main(){
+      void main(){ soak(vP.xz);
         vec2 q = gl_PointCoord - .5; float s=sin(vR), k=cos(vR); q = mat2(k,-s,s,k)*q;
         ${rise ? "" : "q.y *= 1.9;"}
         if(length(q) > .46) discard;
@@ -1102,7 +1152,7 @@ export function ribbonMaterial(ribbons, colour) {
       }`,
     fragmentShader: /* glsl */ `
       ${COMMON} uniform vec3 uColor; varying vec3 vP; varying float vU, vV, vA, vSeed;
-      void main(){
+      void main(){ soak(vP.xz);
         // a few hairs of the brush, running dry towards the end
         float hair = noise(vec2(vV * 2.6 + vSeed, vU * 5. + vSeed)) * .6 + noise(vec2(vV * 6. + vSeed, vU * 17.)) * .4;
         float a = vA * smoothstep(1., .6, abs(vV)) * smoothstep(.08 + vU * .40, .36 + vU * .40, hair);
@@ -1140,7 +1190,7 @@ export function fleckMaterial(colour) {
       }`,
     fragmentShader: /* glsl */ `
       ${COMMON} uniform vec3 uColor; varying float vA, vR, vF, vSeed; varying vec3 vP;
-      void main(){
+      void main(){ soak(vP.xz);
         if(vA < .02) discard;
         vec2 q = gl_PointCoord - .5; float s = sin(vR), k = cos(vR); q = mat2(k, -s, s, k) * q;
         // it tumbles, so we see it edge on as often as not
@@ -1175,7 +1225,7 @@ export function mistMaterial() {
       }`,
     fragmentShader: /* glsl */ `
       ${COMMON} varying vec2 vQ; varying float vSeed; varying vec3 vP;
-      void main(){
+      void main(){ soak(vP.xz);
         float body = 1. - dot(vQ, vQ);
         if(body <= 0.) discard;
         float n = fbm(vQ * vec2(2.1, 1.1) + vSeed * 31. + vec2(uTime * .012, 0.));
@@ -1224,7 +1274,7 @@ export function fallsMaterial(side = new THREE.Vector3()) {
       }`,
     fragmentShader: /* glsl */ `
       ${COMMON} uniform float uGlow; varying vec2 vQ; varying vec3 vP; varying float vGap;
-      void main(){
+      void main(){ soak(vP.xz);
         float t = uTime * 7.;
         float n = noise(vec2(vQ.x * 3.4, vQ.y * .22 - t * .22)) * .65 + noise(vec2(vQ.x * 9., vQ.y * .5 - t * .5)) * .35;
         vec3 k = mix(mix(uMid, uHor, .45), uLight, smoothstep(.22, .52, n) * mix(.95, .6, uNight));
@@ -1274,7 +1324,7 @@ export function paintingsMaterial(map, den) {
       }`,
     fragmentShader: /* glsl */ `
       ${COMMON} uniform sampler2D tMap; varying vec2 vQ; varying vec3 vWhat; varying float vA;
-      void main(){
+      void main(){ soak(cameraPosition.xz);
         if(vA < .01) discard;
         float frame = floor(mod(uTime * 5. + vWhat.z, 6.));
         vec2 q = clamp(vQ, .01, .99);
@@ -1311,7 +1361,7 @@ export function stringsMaterial(n) {
       }`,
     fragmentShader: /* glsl */ `
       ${COMMON} uniform float uShow; varying float vR, vU, vS; varying vec3 vP;
-      void main(){
+      void main(){ soak(vP.xz);
         vec3 d = vP - cameraPosition; float dist = reach(d);
         // light runs along them even when nobody is playing
         float glint = pow(.5 + .5 * sin(vU * 9. - uTime * 1.3 + vP.y), 6.);
@@ -1331,7 +1381,7 @@ export function cloudsMaterial() {
     vertexShader: `attribute float layer; varying float vL; varying vec3 vP; void main(){ vL = layer; vec4 w = modelMatrix * vec4(position, 1.); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
       ${COMMON} uniform float uShow; uniform sampler2D uOver; varying float vL; varying vec3 vP;
-      void main(){
+      void main(){ soak(vP.xz);
         vec3 d = vP - cameraPosition; float dist = length(d); d /= dist;
         vec2 p = vP.xz * .021 + uTime * vec2(.006, .003);
         float n = fbm(p + noise(p * 2.3 + 7.) * .5), up = .26 + vL * .30;
@@ -1409,7 +1459,7 @@ export function edgeMaterial() {
     depthWrite: false,
     uniforms: {
       tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 },
-      uBack: U.uBack, uFog: U.uFog, uRain: U.uRain, uNight: U.uNight,
+      uBack: U.uBack, uFog: U.uFog, uRain: U.uRain, uNight: U.uNight, uFlood: U.uFlood,
       uInv: { value: new THREE.Matrix4() }, // from the picture back out into the world
       uLean: { value: new THREE.Vector2() }, // which way the light comes across the picture
     },
@@ -1418,6 +1468,7 @@ export function edgeMaterial() {
       uniform sampler2D tScene, tDepth; uniform vec2 uPixel, uLean; uniform float uScale, uBack, uFog, uRain, uNight; uniform mat4 uInv; varying vec2 vUv;
       float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+      ${FLOOD}
       // one over the distance, which changes evenly across anything flat
       float nigh(vec2 uv){ return (1400.3 - (texture2D(tDepth, uv).r * 2. - 1.) * 1399.7) / 840.; }
       float near, own; vec2 at, to;
@@ -1472,6 +1523,7 @@ export function edgeMaterial() {
         wet *= 1. - max(uFog * .72, uRain * .35) * smoothstep(20., 100., 1. / near);
         // far off, a thing's feet are bare paper (see recede), and a line there would have nothing to belong to
         wet *= (1. - exp(-max(w.y - 1.6, 0.) * .55) * smoothstep(38., 80., far)) * smoothstep(150., 95., far);
+        if(uFlood.w > 0.) wet *= smoothstep(5., 0., within(w.xz)); // and paint covers it
         gl_FragColor = vec4(h, v, (h + v) * wide, (h + v) * wet) * .5;
       }`,
   });
@@ -1504,11 +1556,11 @@ export function paperMaterial() {
     depthWrite: false,
     uniforms: {
       tScene: { value: null }, tDepth: { value: null }, uPixel: { value: new THREE.Vector2() }, uScale: { value: 1 }, uTooth: { value: 1 },
-      uInk: U.uInk, uNight: U.uNight, uShade: U.uShade, uLight: U.uLight, tLine: { value: null },
+      uInk: U.uInk, uNight: U.uNight, uShade: U.uShade, uLight: U.uLight, uMost: U.uMost, tLine: { value: null },
     },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D tScene, tDepth, tLine; uniform vec2 uPixel; uniform float uScale, uTooth, uInk, uNight; uniform vec3 uShade, uLight; varying vec2 vUv;
+      uniform sampler2D tScene, tDepth, tLine; uniform vec2 uPixel; uniform float uScale, uTooth, uInk, uMost, uNight; uniform vec3 uShade, uLight; varying vec2 vUv;
       float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
       vec3 best; float low, brush;
@@ -1545,7 +1597,7 @@ export function paperMaterial() {
         float dist = 2. * .3 * 1400. / (1400.3 - z * 1399.7);
         brush = mix(1., .45, smoothstep(25., 130., dist));
         // the hand is never perfectly steady (but in ink that shows as lines that squirm when we move)
-        vec2 uv = vUv + (vec2(noise(px*.07), noise(px*.07+90.)) - .5) * uPixel * uScale * 3.2 * brush * (1. - uInk);
+        vec2 uv = vUv + (vec2(noise(px*.07), noise(px*.07+90.)) - .5) * uPixel * uScale * 3.2 * brush * (1. - uMost);
         low = 1e5; best = vec3(0.);
         sector(uv, vec2(1.,1.)); sector(uv, vec2(-1.,1.)); sector(uv, vec2(1.,-1.)); sector(uv, vec2(-1.,-1.));
         vec3 k = mix(best, texture2D(tScene, uv).rgb, .12);
@@ -1556,8 +1608,8 @@ export function paperMaterial() {
         }
         px = vUv / uPixel / uTooth;
         float tooth = noise(px*.85)*.5 + noise(px*vec2(.22,.9))*.3 + hash(floor(px))*.2;
-        k *= 1. + (tooth - .5) * mix(.11, .12, uInk);
-        vec2 e = vUv - .5; k *= 1. - dot(e,e) * .22 * (1. - uInk);
+        k *= 1. + (tooth - .5) * mix(.11, .12, uMost);
+        vec2 e = vUv - .5; k *= 1. - dot(e,e) * .22 * (1. - uMost);
         gl_FragColor = vec4(k, 1.);
       }`,
   });

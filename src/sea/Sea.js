@@ -27,7 +27,7 @@ export class Sea {
     this.sound = new Sound();
     this.wrap = wrap;
     // what has happened so far this visit. None of it is saved: every visit begins at the beginning
-    this.memory = { read: [], heard: [], awake: [], lit: false, friend: false, finished: false, sky: false };
+    this.memory = { read: [], heard: [], awake: [], lit: false, friend: false, finished: false, sky: false, inky: false };
     this.wx = { rain: 0, fog: 0, aurora: 0, kind: "clear", until: 55 + Math.random() * 50, wet: 0 };
     this.floating = 0;
     this.marks = {};
@@ -132,6 +132,7 @@ export class Sea {
     this.scene.add(this.rain);
     this.listen();
     this.resize();
+    P.U.uFlood.value.w = P.U.uVoyage.value = P.U.uClear.value = 0;
     P.setHour(this.hour);
     this.last = performance.now();
     this.slow = 0;
@@ -641,7 +642,7 @@ export class Sea {
       b.m.geometry = this.sealed;
       [b.t.x, b.t.z] = b.home;
     }
-    this.remember({ read: [], finished: false });
+    this.remember({ read: [], finished: false, inky: false });
     if (this.began) this.ink = this.began;
   }
 
@@ -990,6 +991,8 @@ export class Sea {
     P.U.uTime.value = time;
     const ink = damp(P.U.uInk.value, this.ink, 2.2, dt);
     P.U.uInk.value = Math.abs(ink - this.ink) < 0.004 ? this.ink : ink;
+    const { z: painted, w: flooding } = P.U.uFlood.value;
+    P.U.uMost.value = P.U.uInk.value * (flooding ? 1 - THREE.MathUtils.smoothstep(painted, 40, 460) : 1);
 
     if (this.hourGoal !== null) {
       const left = this.hourGoal - this.hour;
@@ -1196,7 +1199,7 @@ export class Sea {
       if (d < 3.4 && q.armed && !q.read && !this.paused && !this.away) this.open(q);
     }
     this.going = go !== 0;
-    this.boatGlow.material.opacity = P.U.uNight.value * (0.42 - 0.14 * P.U.uInk.value);
+    this.boatGlow.material.opacity = P.U.uNight.value * (0.42 - 0.14 * P.U.uMost.value);
   }
 
   moveWorld(dt, night) {
@@ -1218,7 +1221,7 @@ export class Sea {
       o.group.position.set(x, up + (o.rise ?? 0) + Math.sin(t * 0.35 + o.phase) * 0.9 * this.floating, z);
     }
 
-    const day = 1 - 0.8 * P.U.uInk.value * (1 - night); // on white paper a glow is only a smudge
+    const day = 1 - 0.8 * P.U.uMost.value * (1 - night); // on white paper a glow is only a smudge
     for (const b of this.bottles) {
       const ph = b.t.phase;
       if (b.read) {
@@ -1285,8 +1288,8 @@ export class Sea {
     li.beam.children[0].scale.setScalar(Math.max(0.001, 1 - li.one));
     li.beam.rotation.z = -0.16 * li.one;
     const far = this.seen(li.t.group);
-    li.m.uniforms.a.value = li.on * (0.18 * (1 - P.U.uInk.value) + night * 0.95) * (1 - 0.55 * this.cat.gaze * li.one) * far;
-    li.lamp.material.opacity = li.on * (0.45 * (1 - 0.7 * P.U.uInk.value * (1 - night)) + night * 0.4) * far;
+    li.m.uniforms.a.value = li.on * (0.18 * (1 - P.U.uMost.value) + night * 0.95) * (1 - 0.55 * this.cat.gaze * li.one) * far;
+    li.lamp.material.opacity = li.on * (0.45 * (1 - 0.7 * P.U.uMost.value * (1 - night)) + night * 0.4) * far;
 
     // through the door
     const D = this.door;

@@ -7,11 +7,12 @@ const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const DIM = 0.26; // how brightly a place shows if you never went there
-const RISE = 36;
-const HOLD = 27;
-const FALL = 34;
-const TILT = 1.36;
 const STARS_AT = -0.2; // the constellation's bearing from north
+const SUN_AT = 0.6; // and the rising sun's
+const FIRST_LIGHT = 0.235;
+// In paint, it goes high enough for the whole drawing. In ink it's shorter, and stays low enough for the sea.
+const PAINTED = { rise: 36, hold: 27, fall: 34, tilt: 1.36, centre: CENTRE, half: HALF };
+const INKED = { rise: 22, hold: 11, fall: 22, tilt: 1.1, centre: { x: 0, z: -18 }, half: { x: 78, z: 92 } };
 
 /** The drawing itself: once laid out on the sea, once hung in the night sky. */
 export class Stars {
@@ -83,8 +84,9 @@ export class Stars {
 }
 
 /**
- * The ending. The sea goes still, the whale comes up beneath the boat, and from
- * high enough the places you sailed between turn out to be one drawing.
+ * The ending. The sea goes still, and the whale comes up beneath the boat. In paint it's midnight, and from high
+ * enough the places you sailed between turn out to be one drawing. In ink it's first light, and the paint comes
+ * back: it spreads from where you left the water, under every line you drew.
  */
 export class Finale {
   /** `heard`: the places that light up, normally the ones you've been to. */
@@ -109,17 +111,29 @@ export class Finale {
     this.depth = -26;
     sea.afloat = 0;
     sea.hour = ((sea.hour % 1) + 1) % 1;
-    sea.hourRate = Math.max(0.05, (1 - sea.hour) / 9);
-    sea.hourGoal = P.U.uNight.value > 0.97 ? null : 1;
+    // seen it in ink before? then it's in ink that you'll see it again
+    this.inky = sea.ink > 0 || sea.memory.inky;
+    this.plot = this.inky ? INKED : PAINTED;
+    if (this.inky) {
+      sea.ink = 1;
+      const wait = (FIRST_LIGHT - sea.hour + 1) % 1; // however much of a day and a night that is
+      sea.hourRate = Math.max(0.05, wait / 12);
+      sea.hourGoal = wait > 0.96 ? null : sea.hour + wait;
+      P.U.uFlood.value.set(sea.x, sea.z, -40, 1);
+    } else {
+      sea.hourRate = Math.max(0.05, (1 - sea.hour) / 9);
+      sea.hourGoal = P.U.uNight.value > 0.97 ? null : 1;
+    }
     if (sea.cat.ashore) sea.cat.comeBack();
     sea.sound.hush();
     sea.on.ending?.(true);
 
     // the copy of the world we're already in
-    const x = sea.x + sea.wrap(CENTRE.x - sea.x);
-    const z = sea.z + sea.wrap(CENTRE.z - sea.z);
+    const { centre } = this.plot;
+    const x = sea.x + sea.wrap(centre.x - sea.x);
+    const z = sea.z + sea.wrap(centre.z - sea.z);
     this.centre = V(x, 0, z);
-    this.home = V(x - CENTRE.x, 0, z - CENTRE.z);
+    this.home = V(x - centre.x, 0, z - centre.z);
     const { g, m } = sea.stars.ground;
     g.position.copy(this.home);
     m.uniforms.uDraw.value = 0;
@@ -170,12 +184,22 @@ export class Finale {
   /** How far off the last picture is taken from, so that all of it fits. */
   measure() {
     const { camera, fov } = this.sea;
+    const tall = camera.aspect < 0.8; // a phone held upright: from higher, and looking further down
+    if (this.inky) this.plot = { ...INKED, tilt: tall ? 1.32 : INKED.tilt };
+    const { tilt, half } = this.plot;
     const f = Math.tan((fov * Math.PI) / 360);
-    this.far = Math.max((HALF.z + 50) / f, (HALF.x + 46) / (f * camera.aspect));
-    this.top = this.far * 0.7;
-    // the whale swims around the edge of the drawing, as seen from up there
-    const k = 1 - this.top / Math.sin(TILT) / this.far;
-    this.ring = { x: (HALF.x + 27) * k, z: (HALF.z + 27) * k, cz: this.centre.z + 10.5 + this.top / Math.tan(TILT) };
+    if (this.inky) {
+      // much further and it would be lost in the haze
+      this.far = clamp(Math.max((half.z * Math.sin(tilt) + 14) / f, (half.x + 14) / (f * camera.aspect)), 150, tall ? 320 : 205);
+      this.top = 70;
+    } else {
+      this.far = Math.max((half.z + 50) / f, (half.x + 46) / (f * camera.aspect));
+      this.top = this.far * 0.7;
+    }
+    // the whale swims around the edge of it all, as seen from up there
+    const k = 1 - this.top / Math.sin(tilt) / this.far;
+    const out = this.inky ? [6, -14] : [27, 27];
+    this.ring = { x: (half.x + out[0]) * k, z: (half.z + out[1]) * k, cz: this.centre.z + (this.inky ? 0 : 10.5) + this.top / Math.tan(tilt) };
   }
 
   onRing(a) {
@@ -191,6 +215,12 @@ export class Finale {
     return new THREE.CubicBezierCurve3(from, from.clone().add(V(-Math.sin(heading) * 70, 0, -Math.cos(heading) * 70)), to.clone().addScaledVector(along, -90), to);
   }
 
+  /** How high it has got, so far through the climb. */
+  height(u) {
+    const k = smoothstep(u, 0, 1);
+    return this.top * (this.inky ? k ** 0.66 : k);
+  }
+
   /** The heading that climbs away with the most open water under it. */
   plan() {
     this.measure();
@@ -202,7 +232,7 @@ export class Finale {
       let gap = 40;
       for (let u = 0; u < 0.5; u += 0.02) {
         const p = curve.getPoint(u * u * (2 - u));
-        if (this.top * smoothstep(u, 0, 1) < 66) gap = Math.min(gap, this.room(p.x, p.z).d);
+        if (this.height(u) < 66) gap = Math.min(gap, this.room(p.x, p.z).d);
       }
       const score = Math.min(gap, 14) - Math.abs(near(h - sea.heading)) * 1.2;
       if (score > best) [best, this.heading] = [score, h];
@@ -220,9 +250,12 @@ export class Finale {
       this.look.yaw += ((k.has("ArrowLeft") || k.has("KeyA") ? 1 : 0) - (k.has("ArrowRight") || k.has("KeyD") ? 1 : 0)) * dt;
       this.look.up = clamp(this.look.up + ((k.has("ArrowUp") || k.has("KeyW") ? 1 : 0) - (k.has("ArrowDown") || k.has("KeyS") ? 1 : 0)) * dt * 7, -14, 12);
     }
-    const still = this.phase === "farewell" ? 0 : this.phase === "fall" ? 1 - smoothstep(t, FALL * 0.7, FALL) : 1;
+    const { fall } = this.plot;
+    const flying = this.phase === "rise" || this.phase === "hold" || this.phase === "fall";
+    const still = this.phase === "farewell" || (this.inky && flying) ? 0 : this.phase === "fall" ? 1 - smoothstep(t, fall * 0.7, fall) : 1;
     P.U.uStill.value = damp(P.U.uStill.value, still, 0.55, dt);
     this[this.phase](dt, t);
+    if (this.poured !== undefined) this.pour(dt);
   }
 
   hush(dt, t) {
@@ -237,9 +270,12 @@ export class Finale {
     }
     if (t > 5 && this.heading === undefined) this.plan();
     if (this.heading !== undefined) sea.heading += clamp(near(this.heading - sea.heading), -0.36, 0.36) * dt;
-    const ready = P.U.uNight.value > 0.95 && sea.cat.state === "aboard" && sea.whale.rise < -7 && (r.d > 11 || t > 15) && Math.abs(near((this.heading ?? 0) - sea.heading)) < 0.3;
-    if (t > 13 && P.U.uNight.value < 0.95 && sea.hourGoal === null) sea.hourGoal = sea.hour < 0.3 ? 0 : 1;
-    if (t < 9.5 || !ready) return;
+    // the last colour gets where it's going, and then the night takes all of them away again
+    if (this.inky) this.stain(1 - smoothstep(t, 7.5, 12.5));
+    const hour = this.inky ? sea.hourGoal === null : P.U.uNight.value > 0.95;
+    const ready = hour && sea.cat.state === "aboard" && sea.whale.rise < -7 && (r.d > 11 || t > 15) && Math.abs(near((this.heading ?? 0) - sea.heading)) < 0.3;
+    if (!this.inky && t > 13 && P.U.uNight.value < 0.95 && sea.hourGoal === null) sea.hourGoal = sea.hour < 0.3 ? 0 : 1;
+    if (t < (this.inky ? 13 : 9.5) || !ready) return;
     if (sea.calm) return this.enter("quiet");
     this.plan();
     sea.sound.whale();
@@ -248,17 +284,44 @@ export class Finale {
 
   /** For anyone who'd rather things didn't fly about: it just appears overhead. */
   quiet(dt, t) {
-    this.sea.stars.fade = smoothstep(t, 0, 7);
-    while (this.queue.length && t > 1 + (this.count - this.queue.length) * 1.2) this.kindle();
-    this.paint(smoothstep(t, 1, 12));
+    if (this.inky) {
+      P.U.uFlood.value.w = 0; // and the paint comes up everywhere at once
+      this.sea.ink = 1 - smoothstep(t, 1, 12);
+    } else {
+      this.sea.stars.fade = smoothstep(t, 0, 7);
+      while (this.queue.length && t > 1 + (this.count - this.queue.length) * 1.2) this.kindle();
+    }
     if (t > 8 && !this.told) this.tell();
-    if (t > 22) this.finish();
+    if (t > (this.inky ? 14 : 22)) this.finish();
   }
 
-  /** If it's been in ink until now, this is where it's all painted in. */
-  paint(k) {
-    this.inked ??= this.sea.ink;
-    if (this.inked) this.sea.ink = this.inked * (1 - k);
+  /** How much of the letters' colours there is in the ink. */
+  stain(k) {
+    for (const { b, bloom } of this.sea.wind.letters) if (b.read && bloom.z > 0) bloom.w = k;
+  }
+
+  /** The paint, on its way. Each place joins in the music as it's reached. */
+  pour(dt) {
+    const { sea } = this;
+    const { uFlood } = P.U;
+    const t = (this.poured += dt);
+    const far = (uFlood.value.z = -40 + 9 * t + 0.4 * t * t);
+    for (const [id, thing] of Object.entries(sea.marks)) {
+      if (this.lit[id] || Math.hypot(sea.wrap(thing.x - uFlood.value.x), sea.wrap(thing.z - uFlood.value.y)) > far - 8) continue;
+      this.lit[id] = 1;
+      const n = Object.keys(this.lit).length;
+      sea.sound.chord([n, n + 2, n + 4], 0.08, 0.09);
+    }
+    if (far > 500) this.dry();
+  }
+
+  /** It has got everywhere. */
+  dry() {
+    const { sea } = this;
+    this.poured = undefined;
+    sea.ink = P.U.uInk.value = P.U.uMost.value = P.U.uFlood.value.w = 0;
+    this.stain(1);
+    P.setHour(sea.hour);
   }
 
   call(dt, t) {
@@ -275,6 +338,14 @@ export class Finale {
     sea.roost = { ...V(), wide: 2.6 };
     if (!sea.memory.looked) sea.on.say?.("Drag to look around.");
     sea.wind.burst(sea.x, sea.z);
+    if (this.inky) {
+      P.U.uFlood.value.set(sea.x, sea.z, -40, 1);
+      this.poured = 0;
+      // and the sun comes up while we're in the air
+      this.dawn = true;
+      sea.hourRate = 0.0018;
+      sea.hourGoal = 0.33;
+    }
     this.enter("rise");
   }
 
@@ -315,18 +386,23 @@ export class Finale {
   }
 
   rise(dt, t) {
-    const u = Math.min(1, t / RISE);
+    const u = Math.min(1, t / this.plot.rise);
     this.climb = u;
-    this.fly(this.path.getPoint(u * u * (2 - u)), this.top * smoothstep(u, 0, 1) + Math.sin(t * 0.7) * 0.5 * Math.min(1, t / 3), dt);
+    this.fly(this.path.getPoint(u * u * (2 - u)), this.height(u) + Math.sin(t * 0.7) * 0.5 * Math.min(1, t / 3), dt);
     const { sea } = this;
     P.U.uGuest.value.w = Math.max(0, 1 - this.alt / 3);
     if (this.alt < 9 && Math.random() < dt * 14) sea.drop(sea.x + (Math.random() - 0.5) * 7, sea.z + (Math.random() - 0.5) * 9, 0.8);
-    sea.stars.ground.g.visible = true;
-    sea.stars.ground.m.uniforms.uShow.value = 1;
-    while (this.queue.length && u > 0.32 + ((this.count - this.queue.length) / this.count) * 0.56) this.kindle();
-    this.glow(dt);
-    this.paint(smoothstep(u, 0.05, 0.42));
-    this.reveal = smoothstep(u, 0.62, 1) * 0.5;
+    if (this.inky) {
+      P.U.uVoyage.value = smoothstep(u, 0.2, 0.6);
+      P.U.uClear.value = smoothstep(u, 0.1, 0.5);
+      this.reveal = smoothstep(u, 0.36, 1) * 0.8;
+    } else {
+      sea.stars.ground.g.visible = true;
+      sea.stars.ground.m.uniforms.uShow.value = 1;
+      while (this.queue.length && u > 0.32 + ((this.count - this.queue.length) / this.count) * 0.56) this.kindle();
+      this.glow(dt);
+      this.reveal = smoothstep(u, 0.62, 1) * 0.5;
+    }
     if (u < 1) return;
     sea.sound.whale();
     this.enter("hold");
@@ -336,11 +412,16 @@ export class Finale {
     const { sea } = this;
     this.angle += (dt * 7.5) / Math.hypot(Math.sin(this.angle) * this.ring.x, Math.cos(this.angle) * this.ring.z);
     this.fly(this.onRing(this.angle), this.top + Math.sin(t * 0.7) * 0.5, dt);
-    this.reveal = 0.5 + 0.5 * Math.min(1, t / 7);
+    this.reveal = Math.max(this.reveal, this.inky ? 0.8 + 0.2 * Math.min(1, t / 4) : 0.5 + 0.5 * Math.min(1, t / 7));
     // let go, and the view comes back round: from anywhere else the whale is out of the picture
     if (!sea.pointer) {
       this.look.yaw = damp(this.look.yaw, Math.PI * 2 * Math.round(this.look.yaw / (Math.PI * 2)), 0.6, dt);
       this.look.up = damp(this.look.up, 0, 0.6, dt);
+    }
+    if (t > this.plot.hold) return this.descend();
+    if (this.inky) {
+      if (t > 3 && !this.told) this.tell();
+      return;
     }
     this.glow(dt);
     // the line runs from place to place, a note for every few lights
@@ -350,7 +431,6 @@ export class Finale {
     if (note !== this.note && m.value > 0 && m.value < 1) sea.sound.pluck(3 + (note % 11), 0.07, { len: 4 });
     this.note = note;
     if (t > 13.5 && !this.told) this.tell();
-    if (t > HOLD) this.descend();
   }
 
   tell() {
@@ -358,6 +438,7 @@ export class Finale {
     const { sea } = this;
     sea.sound.chord([-5, 0, 4, 7, 9, 12, 14], 0.1, 0.16);
     sea.sound.meow();
+    if (this.inky) return; // it needs no words
     sea.on.say?.(this.count < ORDER.length ? "You were sailing around it all along. Some of its lights are still waiting to be found." : "You were sailing around it all along.");
   }
 
@@ -376,19 +457,24 @@ export class Finale {
 
   fall(dt, t) {
     const { sea } = this;
-    const u = Math.min(1, t / FALL);
+    const u = Math.min(1, t / this.plot.fall);
     const down = 1 - smoothstep(u, 0, 0.97);
     this.fly(this.path.getPoint(2 * u - u * u), this.start.alt * down, dt);
     this.climb = this.start.climb * down * down;
     this.reveal = this.start.reveal * (1 - smoothstep(u, 0, 0.42));
     this.look.yaw = damp(this.look.yaw, 0, u > 0.5 ? 0.6 : 0, dt);
     this.look.up = damp(this.look.up, 0, u > 0.5 ? 0.6 : 0, dt);
-    // the lights let go of the water and climb into the sky, to stay
-    const m = sea.stars.ground.m.uniforms;
-    const up = smoothstep(u, 0.02, 0.36);
-    m.uRise.value = up * up;
-    m.uShow.value = 1 - smoothstep(u, 0.16, 0.36);
-    sea.stars.fade = Math.max(sea.stars.fade, smoothstep(u, 0.28, 0.5));
+    if (this.inky) {
+      P.U.uVoyage.value = Math.min(P.U.uVoyage.value, 1 - smoothstep(u, 0.45, 0.85));
+      P.U.uClear.value = Math.min(P.U.uClear.value, 1 - smoothstep(u, 0.15, 0.7));
+    } else {
+      // the lights let go of the water and climb into the sky, to stay
+      const m = sea.stars.ground.m.uniforms;
+      const up = smoothstep(u, 0.02, 0.36);
+      m.uRise.value = up * up;
+      m.uShow.value = 1 - smoothstep(u, 0.16, 0.36);
+      sea.stars.fade = Math.max(sea.stars.fade, smoothstep(u, 0.28, 0.5));
+    }
     if (u > 0.66 && !this.dawn) {
       this.dawn = true;
       sea.hourRate = 0.025;
@@ -404,9 +490,19 @@ export class Finale {
   /** Back to the ordinary sea. The whale slips away underneath. */
   finish() {
     const { sea } = this;
-    sea.remember({ finished: true, sky: true });
-    this.paint(1);
-    sea.stars.fade = 1;
+    if (this.inky) {
+      sea.remember({ finished: true, inky: true });
+      P.U.uVoyage.value = 0;
+      // the paint may still have some way to go. If it never set out, it's everywhere at once
+      if (this.poured === undefined) {
+        sea.ink = P.U.uFlood.value.w = 0;
+        this.stain(1);
+      }
+      P.U.uClear.value = 0;
+    } else {
+      sea.remember({ finished: true, sky: true });
+      sea.stars.fade = 1;
+    }
     sea.stars.ground.g.visible = false;
     sea.roost = null;
     sea.pointer = null;
@@ -430,6 +526,7 @@ export class Finale {
     const [x, z, h] = this.spot;
     P.U.uGuest.value.set(x + Math.sin(h) * 3, z + Math.cos(h) * 3, h, this.guest * (1 - smoothstep(t, 1, 6.5)));
     if (t < 13) return;
+    if (this.poured !== undefined) this.dry();
     P.U.uStill.value = 0;
     P.U.uGuest.value.w = 0;
     sea.whale.rise = -18;
@@ -476,18 +573,20 @@ export class Finale {
     this.yaw += this.pan * dt;
     if (r === 0) this.north = Math.PI * 2 * Math.round(this.yaw / (Math.PI * 2));
     this.low = damp(this.low, this.phase === "call" || this.phase === "rise" ? 0.5 : 0.13, 0.7, dt);
-    // on the way down, look up: that's where the lights went
-    this.gaze = damp(this.gaze ?? 0, this.phase === "fall" ? smoothstep(this.t, FALL * 0.3, FALL * 0.5) * (1 - smoothstep(this.t, FALL * 0.8, FALL)) : 0, 1.2, dt);
+    // on the way down, look up: that's where the lights went, or where the sun is
+    const { fall, tilt } = this.plot;
+    this.gaze = damp(this.gaze ?? 0, this.phase === "fall" ? smoothstep(this.t, fall * 0.3, fall * 0.5) * (1 - smoothstep(this.t, fall * 0.8, fall)) : 0, 1.2, dt);
     // beside the whale, then so far off that it's a small thing going round a large one
-    const focus = V(boat.x, boat.y + lerp(1.6, 0, smoothstep(c, 0, 0.3)), boat.z).lerp(this.centre.clone().setZ(this.centre.z + 15), r); // leaving room for words underneath
+    const focus = V(boat.x, boat.y + lerp(1.6, 0, smoothstep(c, 0, 0.3)), boat.z).lerp(this.centre.clone().setZ(this.centre.z + (this.inky ? 2 : 15)), r * (this.inky ? 0.8 : 1)); // leaving room for any words underneath
     const dive = Math.max(0, -this.pitch); // its tail comes up as its nose goes down: stay clear
     const ride = lerp(13, 56, smoothstep(c, 0.02, 0.4)) + dive * 24;
     const dist = (r > 0 ? Math.exp(lerp(Math.log(ride), Math.log(this.far), r)) : ride) * lerp(clamp(sea.zoomed, 0.9, 1.7), clamp(sea.zoomed, 0.9, 1.15), r);
     let yaw = lerp(this.yaw, this.north ?? 0, r);
     // the sky cat goes left of the middle, with the moon beside it, on any shape of screen
     const across = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
-    yaw += near(-STARS_AT - Math.atan(across * 0.32) - yaw) * this.gaze + this.seen.yaw;
-    const pitch = clamp(lerp(lerp(this.low, 0.86, smoothstep(c, 0.1, 0.6)), TILT, r) + this.seen.up * 0.06, 0.1, 1.5) + dive * 0.55 * (1 - r);
+    const aim = this.inky ? -SUN_AT + Math.atan(across * 0.2) : -STARS_AT - Math.atan(across * 0.32);
+    yaw += near(aim - yaw) * this.gaze + this.seen.yaw;
+    const pitch = clamp(lerp(lerp(this.low, 0.86, smoothstep(c, 0.1, 0.6)), tilt, r) + this.seen.up * 0.06, 0.1, 1.5) + dive * 0.55 * (1 - r);
     const eye = V(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(dist).add(focus);
     eye.y = Math.max(eye.y, 1.6);
     // and never through the whale
@@ -516,10 +615,10 @@ export class Finale {
       // the ordinary view, turned by any looking about
       const turn = this.seen.yaw * (1 - w);
       const at = camera.position.clone().sub(boat).applyAxisAngle(V(0, 1, 0), turn).add(boat);
-      const aim = goal.clone().sub(boat).applyAxisAngle(V(0, 1, 0), turn).add(boat);
+      const to = goal.clone().sub(boat).applyAxisAngle(V(0, 1, 0), turn).add(boat);
       at.y = Math.max(1.6, at.y + this.seen.up * 0.5);
       eye.lerpVectors(at, eye, w);
-      focus.lerpVectors(aim, focus, w);
+      focus.lerpVectors(to, focus, w);
     }
     camera.position.copy(eye);
     camera.lookAt(focus);
