@@ -470,6 +470,7 @@ const FRAG = /* glsl */ `
           float big = mix(pulled(p.x, p.y, .55), pulled(p.z + 31., p.y, .55), turn);
           float thin = mix(pulled(p.x + 9., p.y * 1.7, 1.5), pulled(p.z + 57., p.y * 1.7, 1.5), turn);
           float pull = max(big, thin * .75 * smoothstep(75., 25., away)) * steep * shy * earth * mix(.55, 1., far);
+          pull *= smoothstep(-.97, -.62, n.y); // nothing runs down a ceiling
           a *= 1. - pull * .58;
           keep = max(keep, pull * .5);
         }

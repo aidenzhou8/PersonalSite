@@ -315,9 +315,74 @@ export function skerries({ h = 3, count = 7, rand, ...o }) {
   };
 }
 
+const LIP = [[0.5, -0.55], [0.4, -1.1], [-0.5, -1.7]];
+
+/** How far down an island goes when it's in the air, and how high it has to be for there to be room underneath. */
+export const depth = (R) => clamp(R * 0.8 + 1, 3.6, 18);
+export const berth = (deep, lift) => Math.max(lift, deep + 8.5);
+
+/**
+ * The underside of an island that can leave the sea: rock that hangs to a few rough points, as if it had been
+ * pulled up by the root. Gives the height at a point. The camera goes by this too, or it would take the air
+ * under an island for more of the island.
+ */
+function underside({ R, long = 1, turn = 0, seed, coast, deep }) {
+  const ca = Math.cos(turn);
+  const sa = Math.sin(turn);
+  return (x, z) => {
+    const c = coast(x, z);
+    if (c <= 0) return 0;
+    const u = (x * ca + z * sa) / long;
+    const v = -x * sa + z * ca;
+    const in_ = clamp(c / (c + Math.hypot(u, v)), 0, 1); // 0 at the shore, 1 in the middle
+    const hang = ridged((u / R) * 1.5 + 7, (v / R) * 1.5 + 7, seed + 80, 3);
+    const crag = noise((x / R) * 7, (z / R) * 7, seed + 81) - 0.5;
+    return -(smoothstep(c, 0, 0.6) + (deep - 1) * Math.pow(in_, 0.72) * clamp(0.3 + hang * 0.92 + crag * 0.26, 0.2, 1));
+  };
+}
+
+/** Where the coast is, going out from the middle. */
+function shoreAlong(coast, cx, cz, far) {
+  let lo = 0;
+  let hi = far;
+  for (let k = 0; k < 16; k++) {
+    const mid = (lo + hi) / 2;
+    if (coast(cx * mid, cz * mid) > 0) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function belly(isle, spokes) {
+  const { R, long = 1, coast, under } = isle;
+  const K = Math.round(clamp(R * 0.9, 9, 22));
+  const pos = [0, under(0, 0), 0];
+  const idx = [];
+  for (let i = 0; i < spokes; i++) {
+    const a = (i / spokes) * Math.PI * 2;
+    const cx = Math.cos(a);
+    const cz = Math.sin(a);
+    const edge = shoreAlong(coast, cx, cz, R * long * 1.5);
+    for (let j = 0; j < K; j++) {
+      const r = edge * (1 - Math.pow(j / K, 1.35));
+      pos.push(cx * r, under(cx * r, cz * r), cz * r);
+    }
+  }
+  const at = (i, j) => 1 + (i % spokes) * K + j;
+  for (let i = 0; i < spokes; i++) {
+    for (let j = 0; j < K - 1; j++) idx.push(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+    idx.push(at(i, K - 1), at(i + 1, K - 1), 0);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Turns a height map into ground. Points follow the coast, so that cliffs stay crisp. */
 export function ground(isle, { rings = 34, spokes = 96 } = {}) {
-  const { R, long = 1, height, coast, even } = isle;
+  const { R, long = 1, height, coast, even, deep } = isle;
   const pos = [0, height(0, 0), 0];
   const idx = [];
   const far = R * long * 1.5;
@@ -326,21 +391,14 @@ export function ground(isle, { rings = 34, spokes = 96 } = {}) {
     const a = (i / spokes) * Math.PI * 2;
     const cx = Math.cos(a);
     const cz = Math.sin(a);
-    let edge = R * 1.25;
-    if (!even) {
-      let lo = 0;
-      let hi = far;
-      for (let k = 0; k < 16; k++) {
-        const mid = (lo + hi) / 2;
-        if (coast(cx * mid, cz * mid) > 0) lo = mid;
-        else hi = mid;
-      }
-      edge = lo;
-    }
+    const edge = even ? R * 1.25 : shoreAlong(coast, cx, cz, far);
     for (let j = 1; j <= all; j++) {
       const u = Math.min(1, j / rings);
-      const r = edge * (even ? u : lerp(u, 1 - Math.pow(1 - u, 1.7), 0.62)) + Math.max(0, j - rings) * 1.5;
-      pos.push(cx * r, height(cx * r, cz * r), cz * r);
+      const past = Math.max(0, j - rings);
+      // under the water it slopes away, or, if it's ever to come out of the water, curls in to meet its underside
+      const r = edge * (even ? u : lerp(u, 1 - Math.pow(1 - u, 1.7), 0.62)) + (deep && past ? LIP[past - 1][0] : past * 1.5);
+      const y = height(cx * r, cz * r);
+      pos.push(cx * r, deep && past ? Math.min(LIP[past - 1][1], y < -3.9 ? y : 0) : y, cz * r);
     }
   }
   const at = (i, j) => 1 + (i % spokes) * all + j;
@@ -367,6 +425,15 @@ export function lay(pile, isle, { rings, spokes, ...extra } = {}) {
     if (v.y > 1.3 && n.y > 0.72) tops.push(v.clone());
   }, { dab: true });
   tops.ground = g;
+  if (isle.deep) {
+    isle.under = underside(isle);
+    const L = LANDS[isle.land];
+    pile.add(belly(isle, spokes ?? 96), M(), (col, v) => {
+      const w = fbm(v.x * 0.24 + v.y * 0.05, v.z * 0.24, isle.seed + 44, 3) - 0.5;
+      col.copy(L.rock).lerp(L.dark, clamp(0.3 + w * 1.7 - (v.y / isle.deep) * 0.3, 0, 1));
+      if (v.y > -1.6) col.lerp(L.grass, 0.35 * smoothstep(v.y, -1.6, -0.3)); // turf hangs over the edge
+    }, { dab: true });
+  }
   return tops;
 }
 
@@ -385,7 +452,7 @@ export function shadow(pile, tops, planted, k = 0.76) {
 }
 
 /** A pillar of rock, fluted from top to bottom by the rain. `dome` makes it a loaf instead. */
-export function pillar(pile, { r, h, seed, lean = 0, dome = 0, land = "rose" }, at = [0, 0, 0]) {
+export function pillar(pile, { r, h, seed, lean = 0, dome = 0, land = "rose", deep = 0 }, at = [0, 0, 0]) {
   const A = 44;
   const N = 46;
   const L = LANDS[land];
@@ -418,6 +485,29 @@ export function pillar(pile, { r, h, seed, lean = 0, dome = 0, land = "rose" }, 
       const q = j * A + ((i + 1) % A);
       idx.push(p, p + A, q, q, p + A, q + A);
     }
+  // and a root, for when it's in the air
+  if (deep) {
+    const K = 14;
+    let last = 0;
+    for (let e = 1; e <= K; e++) {
+      const t = e / K;
+      const y = -5 - (deep - 5) * t;
+      const first = pos.length / 3;
+      for (let i = 0; i < A; i++) {
+        const cx = pos[i * 3];
+        const cz = pos[i * 3 + 2];
+        const a = (i / A) * Math.PI * 2;
+        const rough = 1 + (fbm(Math.cos(a) * 1.7 + 5 + t, Math.sin(a) * 1.7 + 5 - y * 0.16, s + 11, 3) - 0.5) * 1.1 * Math.sin(t * Math.PI);
+        const in_ = Math.sqrt(Math.max(0, 1 - Math.pow(t, 1.35))) * rough;
+        pos.push(cx * in_, y, cz * in_);
+      }
+      for (let i = 0; i < A; i++) {
+        const q = (i + 1) % A;
+        idx.push(first + i, last + i, first + q, first + q, last + i, last + q);
+      }
+      last = first;
+    }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);

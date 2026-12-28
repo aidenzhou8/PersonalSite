@@ -140,11 +140,11 @@ export class Sea {
     return s;
   }
 
-  /** Put something in the world. `lift` things rise into the air when the world turns over. */
-  place(x, z, { lift = 0, solids = [], ...rest } = {}) {
+  /** Put something in the world. `lift` things rise into the air when the world turns over; `deep` is how far down they go. */
+  place(x, z, { lift = 0, deep = 0, solids = [], ...rest } = {}) {
     const group = new THREE.Group();
     this.scene.add(group);
-    const thing = { x, z, group, lift, phase: Math.abs(x * 0.7 + z) % 6.28, ...rest };
+    const thing = { x, z, group, deep, lift: lift && G.berth(deep, lift), phase: Math.abs(x * 0.7 + z) % 6.28, ...rest };
     this.things.push(thing);
     for (const [dx, dz, r] of solids) this.solids.push({ thing, dx, dz, r });
     return thing;
@@ -155,9 +155,9 @@ export class Sea {
 
     // the old tree and its swing
     {
-      const t = this.place(26, -62, { lift: 24, solids: [[0, 0, 15]] });
+      const t = this.place(26, -62, { lift: 24, deep: G.depth(14.5), solids: [[0, 0, 15]] });
       const p = new T.Pile();
-      const isle = G.meadow({ R: 14.5, h: 4, face: 0.5, flat: 7.5, seed: 41, land: "rose", wild: 0.2 });
+      const isle = G.meadow({ R: 14.5, deep: G.depth(14.5), h: 4, face: 0.5, flat: 7.5, seed: 41, land: "rose", wild: 0.2 });
       const tops = G.lay(p, isle, { rings: 40, spokes: 120 });
       this.chart(t, isle, (x, y, z) => y > 12 && Math.hypot(x, z) < 13);
       const hang = F.greatTree(p, 3.9, rand);
@@ -181,7 +181,7 @@ export class Sea {
     }
     // the arch
     {
-      const t = this.place(-34, -92, { lift: 13, solids: [[-15, 0, 5.4], [15, 0, 5.4]] });
+      const t = this.place(-34, -92, { lift: 13, deep: 11.5, solids: [[-15, 0, 5.4], [15, 0, 5.4]] });
       t.group.rotation.y = 0.2;
       const p = new T.Pile();
       const L = G.LANDS.rose;
@@ -217,9 +217,9 @@ export class Sea {
     }
     // somebody's house, somebody's kite
     {
-      const t = this.place(-88, -30, { lift: 18, solids: [[0, 0, 11.6]] });
+      const t = this.place(-88, -30, { lift: 18, deep: G.depth(11.4), solids: [[0, 0, 11.6]] });
       const p = new T.Pile();
-      const isle = G.meadow({ R: 11.4, h: 3.1, face: -2.4, flat: 4.6, seed: 77, land: "rose", wild: 0.17, roll: 0.8 });
+      const isle = G.meadow({ R: 11.4, deep: G.depth(11.4), h: 3.1, face: -2.4, flat: 4.6, seed: 77, land: "rose", wild: 0.17, roll: 0.8 });
       const trod = (x, z) => Math.abs(x - Math.sin(z * 0.7) * 0.5);
       const tops = G.lay(p, isle, { rings: 42, spokes: 128, path: (v) => (v.z > 1.4 ? THREE.MathUtils.smoothstep(1.05 - trod(v.x, v.z), 0, 0.4) * 0.9 : 0) });
       this.chart(t, isle, (x, y, z) => y < 8 && Math.abs(x) < 3.4 && Math.abs(z) < 3);
@@ -270,9 +270,9 @@ export class Sea {
     }
     // the lighthouse, waiting for someone to come near
     {
-      const t = this.place(96, -128, { lift: 10, solids: [[0, 0, 8]] });
+      const t = this.place(96, -128, { lift: 10, deep: G.depth(7.8), solids: [[0, 0, 8]] });
       const p = new T.Pile();
-      const isle = G.meadow({ R: 7.8, h: 3.5, face: 2.2, flat: 2.7, seed: 13, land: "slate", wild: 0.3, roll: 1.6 });
+      const isle = G.meadow({ R: 7.8, deep: G.depth(7.8), h: 3.5, face: 2.2, flat: 2.7, seed: 13, land: "slate", wild: 0.3, roll: 1.6 });
       const tops = G.lay(p, isle, { rings: 34, spokes: 110 });
       this.chart(t, isle, (x, y, z) => y < 19 && Math.hypot(x, z) < 3.4);
       F.plant(p, tops, { kind: "bush", count: 5, size: () => 0.5 + rand() * 0.3, rand, ok: (a) => Math.hypot(a.x, a.z) > 3.4 && a.z < 2 });
@@ -403,8 +403,8 @@ export class Sea {
   }
 
   /** Remember the lie of an island. `block` marks anything tall on it that the camera should stay out of. */
-  chart(thing, { height, coast, R, long = 1 }, block) {
-    this.terrain.push({ thing, height, coast, block, reach: R * long * 1.45 });
+  chart(thing, { height, coast, under = () => -6, R, long = 1 }, block) {
+    this.terrain.push({ thing, height, coast, under, block, reach: R * long * 1.45 });
   }
 
   settle({ kind, id, at: [x, z], lift, mist = 0, pillars, ...spec }, rand) {
@@ -415,18 +415,23 @@ export class Sea {
     let mat = this.stone;
     let isle;
     let tops;
+    let deep = 0;
     const grow = (what, count, size, more) => F.plant(p, tops, { kind: what, count, size, rand, wide: spec.R, ...more });
     if (kind === "needles") {
       mat = this.fluted;
       for (const [dx, dz, r, h, dome = 0, lean = 0] of pillars) {
-        const crown = G.pillar(p, { r, h, dome, lean, seed: rand(), land: spec.land }, [dx, 0, dz]);
+        const root = Math.min(16, 5 + r * 1.1);
+        deep = Math.max(deep, root);
+        const crown = G.pillar(p, { r, h, dome, lean, seed: rand(), land: spec.land, deep: root }, [dx, 0, dz]);
         solids.push([dx, dz, r * (dome ? 1.22 : 1.5)]);
-        stacks.push({ dx, dz, reach: r * 1.7, height: (a, b) => (Math.hypot(a, b) < r * 1.35 ? h + 2 : -9), coast: (a, b) => r * (dome ? 1.15 : 1.35) - Math.hypot(a, b) });
+        stacks.push({ dx, dz, reach: r * 1.7, height: (a, b) => (Math.hypot(a, b) < r * 1.35 ? h + 2 : -9), coast: (a, b) => r * (dome ? 1.15 : 1.35) - Math.hypot(a, b), under: (a, b) => -5 - (root - 5) * Math.max(0, 1 - Math.pow(Math.hypot(a, b) / (r * 1.5), 2)) });
         F.plant(p, crown, { kind: "pine", count: dome ? 7 : 4, size: () => 1 + rand() * 0.8, rand, room: 0.9 });
         F.plant(p, crown, { kind: "bush", count: dome ? 14 : 5, size: () => 0.8 + rand() * 0.7, rand, room: 0.7, leaves: rand() > 0.7 ? F.LEAVES.warm : F.LEAVES.green });
       }
     } else {
-      isle = G[kind]({ ...spec, rand });
+      // the smallest rocks stay in the sea, and a turtle is flatter underneath than an island would be
+      deep = kind === "skerries" ? 0 : id === "turtle" ? 5 : G.depth(spec.R);
+      isle = G[kind]({ ...spec, deep, rand });
       const grand = kind === "mountain";
       tops = G.lay(p, isle, grand ? { rings: 64, spokes: 176 } : kind === "meadow" ? { rings: 30, spokes: 88 } : { rings: 46, spokes: 132 });
       const { R, long = 1, turn = 0, humps } = isle;
@@ -484,7 +489,7 @@ export class Sea {
       if (kind !== "skerries") F.sward(p, isle, { count: grand ? 60 : Math.round(R * 11), rand });
       if (kind === "meadow" || kind === "downs") extra.push(this.fireflies(Math.round(R * 1.6), isle, rand));
     }
-    const t = this.place(x, z, { lift, solids });
+    const t = this.place(x, z, { lift, deep, solids });
     this.terrain.push(...stacks.map((q) => ({ thing: t, ...q })));
     if (isle && id !== "turtle") this.chart(t, isle);
     else if (isle) {
@@ -494,7 +499,7 @@ export class Sea {
         const s = Math.sin(t.group.rotation.y);
         return f(a * c - b * s, a * s + b * c);
       };
-      this.chart(t, { ...isle, height: turned(isle.height), coast: turned(isle.coast) });
+      this.chart(t, { ...isle, height: turned(isle.height), coast: turned(isle.coast), under: turned(isle.under) });
       t.alive = true;
     }
     t.group.add(this.mesh(p.build(), mat), ...extra);
@@ -1100,11 +1105,19 @@ export class Sea {
     } else this.drawn = 0;
 
     const alt = this.finale?.alt ?? 0;
-    if (this.afloat < 0.25 && alt < 0.5)
+    // when the islands come down again, the sea carries us out from under them first
+    const landing = !this.afloat && this.floating > 0.01;
+    this.swept = damp(this.swept ?? 0, landing ? 19 : 0, 2.4, dt);
+    if (alt < 0.5)
       for (const s of this.solids) {
-        const dx = wrap(this.x - s.thing.x - s.dx);
-        const dz = wrap(this.z - s.thing.z - s.dz);
-        const d = Math.hypot(dx, dz) || 1;
+        if (!landing && s.thing.lift * this.floating > s.thing.deep + 2.5) continue; // room to go under it
+        let dx = wrap(this.x - s.thing.x - s.dx);
+        let dz = wrap(this.z - s.thing.z - s.dz);
+        if (Math.hypot(dx, dz) < 0.5) {
+          dx = -Math.sin(this.heading);
+          dz = -Math.cos(this.heading);
+        }
+        const d = Math.hypot(dx, dz);
         const r = s.r + 1.7;
         const way = d < r + 3 && s.gate?.(dx, dz);
         if (way) {
@@ -1114,8 +1127,9 @@ export class Sea {
           continue;
         }
         if (d < r) {
-          this.x += (dx / d) * (r - d);
-          this.z += (dz / d) * (r - d);
+          const push = Math.min(r - d, (landing ? this.swept : 20) * dt);
+          this.x += (dx / d) * push;
+          this.z += (dz / d) * push;
           this.speed *= 1 - dt * 1.5;
         }
       }
@@ -1371,6 +1385,9 @@ export class Sea {
     this.awed = damp(this.awed ?? 0, cat.ashore || this.away ? 0 : this.wonders.awe, 0.7, dt);
     z *= 1 + this.awed * 0.42 * THREE.MathUtils.smoothstep(2.4, this.zoomed, 3.2);
     z = THREE.MathUtils.lerp(z, Math.min(z, 0.9), this.wonders.indoors);
+    // from a long way back, come in under the eaves before we get to them
+    this.covered = damp(this.covered ?? 0, this.away ? 0 : this.overhead(), 1.1, dt);
+    z = THREE.MathUtils.lerp(z, Math.min(z, 1.9), this.covered);
     const sx = Math.sin(this.camYaw + this.turned);
     const cx = Math.cos(this.camYaw + this.turned);
     const sway = this.calm ? 0 : Math.sin(this.time * 0.35) * 0.22;
@@ -1384,9 +1401,10 @@ export class Sea {
     const pz = THREE.MathUtils.lerp(this.z, this.eye.z, f);
     const py = Math.max(0, this.eye.y - 1.4) * f;
     // come in closer rather than stand inside a hill, or behind one
-    this.pull = damp(this.pull ?? 1, this.wonders.behind(this.x + sx * back, this.z + cx * back) ? 1 : this.sight(sx * back, rise, cx * back, px, py, pz), 2.6, dt);
+    const way = this.wonders.behind(this.x + sx * back, this.z + cx * back) ? 1 : this.sight(sx * back, rise, cx * back, px, py, pz);
+    this.pull = damp(this.pull ?? 1, way, way < (this.pull ?? 1) ? 5.5 : 1.8, dt); // quickly in, and gently out again
     back *= this.pull;
-    const tall = this.wonders.ceiling(Math.max(py + 2.2 + (rise - 2.2) * this.pull, this.terrainAt(px + sx * back, pz + cx * back) + 1.6));
+    const tall = this.wonders.ceiling(this.room(px + sx * back, py + 2.2 + (rise - 2.2) * this.pull, pz + cx * back, 6 + 90 * Math.max(f, g)));
     this.stand = damp(this.stand ?? tall, tall, 6, dt);
     this.camera.position.set(px + sx * back + cx * sway, this.stand + sway * 0.5 - lift, pz + cx * back - sx * sway);
     P.U.uInside.value = this.wonders.indoors > 0.35 ? Math.hypot(this.camera.position.x - this.x, this.camera.position.z - this.z) : 0;
@@ -1410,6 +1428,35 @@ export class Sea {
     return top;
   }
 
+  /**
+   * How high the camera can be at a point, if it would like to be at `y`: above the land, or under it once it's in
+   * the air. It goes over a hill, but no more than `climb` up a cliff: `sight` brings it in from those.
+   */
+  room(x, y, z, climb = 6) {
+    for (const q of this.terrain) {
+      const dx = wrap(x - q.thing.x - (q.dx ?? 0));
+      const dz = wrap(z - q.thing.z - (q.dz ?? 0));
+      if (Math.abs(dx) > q.reach || Math.abs(dz) > q.reach) continue;
+      const at = q.thing.group.position.y;
+      const top = q.height(dx, dz) + at + 1.6;
+      if (y >= top) continue;
+      const low = q.under(dx, dz) + at - 1.4;
+      if (low < 1.4) y = top - y < climb ? top : y;
+      else if (q.coast(dx, dz) > -1) y = Math.min(y, low);
+    }
+    return y;
+  }
+
+  /** Whether there's an island in the air above the boat, or about to be: from 0 to 1. */
+  overhead() {
+    let near = -99;
+    for (const q of this.terrain) {
+      if (q.thing.group.position.y < q.thing.deep + 3) continue;
+      near = Math.max(near, q.coast(wrap(this.x - q.thing.x - (q.dx ?? 0)), wrap(this.z - q.thing.z - (q.dz ?? 0))));
+    }
+    return THREE.MathUtils.smoothstep(near, -44, -12);
+  }
+
   /** How much of the way back from the boat to the camera is clear, from 0.3 to 1. */
   sight(bx, by, bz, px = this.x, py = 0, pz = this.z) {
     const back = Math.hypot(bx, bz);
@@ -1421,7 +1468,8 @@ export class Sea {
         const x = wrap(px + bx * u - q.thing.x - (q.dx ?? 0));
         const z = wrap(pz + bz * u - q.thing.z - (q.dz ?? 0));
         const h = y - q.thing.group.position.y;
-        if (Math.hypot(x, z) < q.reach * 1.5 && (q.height(x, z) > h - 0.7 || q.block?.(x, h, z))) return Math.max(0.3, u - 0.09);
+        if (Math.hypot(x, z) > q.reach * 1.5 || h < q.under(x, z) - 0.7) continue; // or it's over our heads
+        if (q.height(x, z) > h - 0.7 || q.block?.(x, h, z)) return Math.max(0.3, u - 0.09);
       }
     }
     return 1;

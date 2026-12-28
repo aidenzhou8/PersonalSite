@@ -481,6 +481,19 @@ export function archGeometry(seed) {
     const d = 1 + 0.2 * lump(x * 0.2 + seed, y * 0.2, z * 0.25);
     pos.setXYZ(k, x * (1 + (d - 1) * 0.5), y * (1 + (d - 1) * 0.4), z * d * 1.15);
   }
+  // below the water each leg comes to a point, for when it's out of the water
+  const round = 23;
+  for (let end = 0; end < 2; end++)
+    for (let j = 0; j < 7; j++) {
+      const row = (end ? 90 - j : j) * round;
+      const mid = V(0, 0, 0);
+      for (let i = 0; i < round - 1; i++) mid.add(V(pos.getX(row + i), pos.getY(row + i), pos.getZ(row + i)));
+      mid.divideScalar(round - 1);
+      const t = 1 - j / 7;
+      const in_ = Math.sqrt(1 - t * t);
+      for (let i = 0; i < round; i++)
+        pos.setXYZ(row + i, mid.x + (pos.getX(row + i) - mid.x) * in_, mid.y - 6 * Math.pow(t, 1.5) + (pos.getY(row + i) - mid.y) * in_, mid.z + (pos.getZ(row + i) - mid.z) * in_);
+    }
   g.computeVertexNormals();
   return g;
 }

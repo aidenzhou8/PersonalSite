@@ -46,12 +46,12 @@ export const WORLD = [
   { kind: "meadow", at: [-112, 108], R: 4.4, h: 2.4, face: 0.4, seed: 74, land: "rose", lone: 1.8, wild: 0.14, lift: 15 },
 
   // rocks the tide forgets, and sandbanks it remembers
-  { kind: "skerries", at: [126, -56], R: 9, h: 4.2, count: 8, seed: 81, land: "slate", lift: 6 },
-  { kind: "skerries", at: [-108, -96], R: 8, h: 3.2, count: 7, seed: 82, land: "rose", lift: 5 },
-  { kind: "skerries", at: [66, -190], R: 10, h: 6, count: 9, seed: 83, land: "slate", lift: 8 },
-  { kind: "skerries", at: [18, 104], R: 7, h: 2.2, count: 6, seed: 84, land: "gold", lift: 5 },
-  { kind: "skerries", at: [250, 30], R: 11, h: 7, count: 9, seed: 85, land: "slate", lift: 9 },
-  { kind: "skerries", at: [-14, -128], R: 6, h: 1.8, count: 6, seed: 86, land: "rose", lift: 4 },
+  { kind: "skerries", at: [126, -56], R: 9, h: 4.2, count: 8, seed: 81, land: "slate" },
+  { kind: "skerries", at: [-108, -96], R: 8, h: 3.2, count: 7, seed: 82, land: "rose" },
+  { kind: "skerries", at: [66, -190], R: 10, h: 6, count: 9, seed: 83, land: "slate" },
+  { kind: "skerries", at: [18, 104], R: 7, h: 2.2, count: 6, seed: 84, land: "gold" },
+  { kind: "skerries", at: [250, 30], R: 11, h: 7, count: 9, seed: 85, land: "slate" },
+  { kind: "skerries", at: [-14, -128], R: 6, h: 1.8, count: 6, seed: 86, land: "rose" },
   { kind: "downs", at: [84, -36], R: 4.2, long: 2.6, turn: 0.35, h: 0.7, seed: 91, land: "chalk", lift: 7 },
   { kind: "downs", at: [-8, 62], R: 3.6, long: 2.4, turn: -0.3, h: 0.6, seed: 92, land: "gold", lift: 9 },
 ];
