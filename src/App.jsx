@@ -4,8 +4,6 @@ import * as P from "./sea/paint";
 import { LETTERS } from "./letters";
 import "./sea.css";
 
-const STARS = ["One star.", "Two stars.", "Three stars.", "Four stars."];
-const LEFT = ["", "One letter left.", "Two letters left.", "Three letters left.", "Four letters left."];
 const HOUR_NAMES = ["midnight", "dawn", "noon", "dusk"];
 
 function Letter({ letter, onOpen, onClose, onAgain, onEnding }) {
@@ -71,7 +69,7 @@ export default function App() {
       s = new Sea(mount.current, {
         letter: (id) => {
           setOpen(id);
-          setSailed(true); // the title makes way for the star
+          setSailed(true); // the title makes way for what happens when it's closed
         },
         sail: () => {
           setSailed(true);
@@ -86,9 +84,6 @@ export default function App() {
         },
         door: () => setWhisper(""),
         say,
-        star: (n) => {
-          if (n < LETTERS.length) setTimeout(() => say(`${STARS[n - 1]} ${LEFT[LETTERS.length - n]}`), 3800);
-        },
         ending: (on) => {
           setEnding(on);
           if (on) setSailed(true);

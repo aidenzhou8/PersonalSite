@@ -12,8 +12,6 @@ const HOLD = 27;
 const FALL = 34;
 const TILT = 1.36;
 const STARS_AT = -0.2; // the constellation's bearing from north
-// each letter lights the star of the place it was found near
-const LETTER = { hello: "tree", work: "house", papers: "light", writing: "stairs", chess: "stones" };
 
 /** The drawing itself: once laid out on the sea, once hung in the night sky. */
 export class Stars {
@@ -28,8 +26,6 @@ export class Stars {
     this.above = this.build(1.5, 6.5, 1);
     this.above.m.uniforms.uDraw.value = 2;
     this.fade = 0;
-    this.pop = {};
-    this.flights = [];
 
     // where in the sky it hangs: north, a little to the left of the moon
     const az = STARS_AT;
@@ -66,85 +62,23 @@ export class Stars {
     a.needsUpdate = true;
   }
 
-  /** Keep a star back until its light has arrived. */
-  hold(letter) {
-    this.pop[LETTER[letter]] = 0;
-  }
-
-  /** A light leaves an opened letter and goes up to become a star. */
-  launch(from, letter) {
-    const id = LETTER[letter];
-    this.pop[id] = 0;
-    const lights = Array.from({ length: 9 }, (_, k) => {
-      const s = this.sea.glowSprite(1, k ? "#ffb45e" : "#ffe2a8");
-      this.sea.scene.add(s);
-      return s;
-    });
-    this.flights.push({ id, from: from.clone(), lights, t: 0 });
-  }
-
-  fly(dt) {
+  update(night) {
     const { sea, above } = this;
-    this.flights = this.flights.filter((f) => {
-      f.t += dt;
-      const star = this.all.find((p) => p.big && p.id === f.id);
-      const to = above.pts.localToWorld(V(star.x, 1.5, star.z));
-      f.lights.forEach((s, k) => {
-        const u = clamp((f.t - k * 0.07) / 4.2, 0, 1);
-        // straight up out of the bottle to begin with, then away
-        const away = u ** 5;
-        s.position.copy(f.from).lerp(to, away);
-        s.position.y += 13 * smoothstep(u, 0, 0.75) * (1 - away);
-        s.position.x += Math.sin(u * 9) * 0.8 * (1 - away);
-        s.scale.setScalar(s.position.distanceTo(sea.camera.position) * 0.085 * (1 - k * 0.09));
-        s.material.opacity = smoothstep(u, 0, 0.06) * (1 - smoothstep(u, 0.94, 1)) * (k ? 0.5 - k * 0.05 : 1);
-      });
-      if (f.t > 4 && !f.rung) {
-        f.rung = true;
-        this.pop[f.id] = 0.01;
-        sea.sound.chord([7, 9, 12], 0.09, 0.14);
-      }
-      if (f.t < 5) return true;
-      f.lights.forEach((s) => {
-        sea.scene.remove(s);
-        s.material.dispose();
-      });
-      return false;
-    });
-    for (const id in this.pop) if (this.pop[id] > 0) this.pop[id] += dt;
-  }
-
-  update(night, dt) {
-    const { sea, above } = this;
-    const { sky, read } = sea.memory;
+    const { sky } = sea.memory;
     const heard = sea.finale?.heard ?? sea.memory.heard;
-    // before the ending there's a star for each letter; after it, the whole drawing,
-    // where places you find later still light up
-    const whole = sky || (sea.finale && sea.finale.phase !== "hush");
-    const popping = Object.values(this.pop).some((p) => p < 2.5);
-    const key = `${whole}${heard}${read}`;
-    if (key !== this.key || popping || this.popped) {
+    // places you find after the ending still light up
+    const key = `${heard}`;
+    if (key !== this.key) {
       this.key = key;
-      this.popped = popping;
-      if (whole) this.light(above, (id) => (heard.includes(id) ? 1 : DIM));
-      else {
-        const stars = read.map((id) => LETTER[id]);
-        // a new one arrives with a flare
-        const flare = (p) => (p === undefined ? 1 : p === 0 ? 0 : Math.min(1, p * 4) + 1.4 * Math.exp(-p * 2));
-        this.light(above, (id) => (stars.includes(id) ? flare(this.pop[id]) : 0), () => 0);
-      }
+      this.light(above, (id) => (heard.includes(id) ? 1 : DIM));
     }
-    if (!sea.finale) this.fade = sky || read.length ? 1 : 0;
-    const wx = sea.wx;
-    const dark = smoothstep(night, 0.5, 0.95);
-    // the letter stars are for steering by, so they can be made out by day as well
-    const show = this.fade * (whole ? dark : Math.max(0.75, dark)) * (1 - wx.rain) * (1 - wx.fog);
-    above.m.uniforms.uShow.value = show * (sea.finale ? 1 : 1 - 0.7 * P.U.uInk.value * (1 - night));
+    if (!sea.finale) this.fade = sky ? 1 : 0;
+    const show = this.fade * smoothstep(night, 0.5, 0.95) * (1 - sea.wx.rain) * (1 - sea.wx.fog);
+    above.m.uniforms.uShow.value = show;
     above.g.visible = show > 0.01;
     above.pts.position.set(-CENTRE.x, 0, -CENTRE.z);
     above.g.position.copy(sea.camera.position).addScaledVector(this.dir, 620);
     above.g.updateMatrixWorld(true);
-    this.fly(dt);
   }
 }
 
