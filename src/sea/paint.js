@@ -881,11 +881,12 @@ export const waterShader = {
         vec2 drawn = texture2D(uTrail, (p + g * .55) / 560.).rg;
         float age = (uTime - drawn.x) / ${DRIES.toFixed(1)}, since = uTime - drawn.y;
         // seen from far off it's drawn with a wider brush, or it would be too thin to see
-        float room = 1. + dist * .009;
+        float room = .82 + dist * .010;
         if(age < room || (since > 0. && since < ${DRIES.toFixed(1)})){
           float hair = noise(p * 1.9 + 60.) * .55 + noise(p * 5.3) * .45, far = smoothstep(30., 110., dist);
           hair = mix(hair, .5, far);
-          float line = smoothstep(room, room * .72, age + (hair - .5) * .55) * mix(.86, .30, smoothstep(.0, .9, age / room));
+          float line = smoothstep(room, room * .66, age + (hair - .5) * .75) * mix(.86, .30, smoothstep(.0, .9, age / room));
+          line *= smoothstep(.1, 2.4, uTime - drawn.x + far * 9.) * mix(.55 + .75 * hair, 1., far); // it takes a moment to bite
           float wash = since > 0. ? smoothstep(0., 14. + max(since, 0.) * .5, since + .01) * (1. - smoothstep(10., ${DRIES.toFixed(1)} * .5, since)) * (.6 + .5 * noise(p * .7 + 20.)) : 0.;
           vec3 wet = mix(uShade * .55, uLight * vec3(.84, .92, 1.), uNight);
           k = mix(k, mix(k, wet, mix(.26, .09, uNight)), wash * uInk * (1. - uStill));

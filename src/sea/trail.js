@@ -24,6 +24,8 @@ export class Trail {
     P.U.uTrail.value = this.map.texture;
     P.U.uOver.value = this.over.texture;
     this.wipe();
+    // if the page loses its picture and gets it back, the map comes back blank, which would mean ink everywhere
+    sea.renderer.domElement.addEventListener("webglcontextrestored", () => this.wipe());
   }
 
   /** A clean sheet. */
@@ -33,12 +35,20 @@ export class Trail {
     for (const t of [this.map, this.over]) {
       renderer.setRenderTarget(t);
       ctx.clearBufferfv(ctx.COLOR, 0, new Float32Array([NEVER, NEVER, 0, 1]));
+      // not everything can draw on a map like this. Without one, there's just no line
+      if (ctx.checkFramebufferStatus(ctx.FRAMEBUFFER) !== ctx.FRAMEBUFFER_COMPLETE) this.without = true;
+    }
+    if (this.without) {
+      const none = new THREE.DataTexture(new Uint16Array(4).fill(THREE.DataUtils.toHalfFloat(NEVER)), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+      none.needsUpdate = true;
+      P.U.uTrail.value = P.U.uOver.value = none;
     }
     renderer.setRenderTarget(null);
   }
 
   /** Called before each picture: draws from where the boat was to where it is. */
   draw() {
+    if (this.without) return;
     const { sea } = this;
     // from under the stern
     const x = sea.x + Math.sin(sea.heading) * 0.9;
@@ -54,7 +64,7 @@ export class Trail {
     // in the air, or put down somewhere else
     if (d > 4 || (sea.finale?.alt ?? 0) > 0.5 || P.U.uStill.value > 0.5) return;
     // slow, it draws a fuller line; and it begins from nothing
-    this.wide += (1.25 - 0.45 * Math.min(1, Math.abs(sea.speed) / 11) - this.wide) * (1 - Math.exp(-d * 0.5));
+    this.wide += (1.05 - 0.45 * Math.min(1, Math.abs(sea.speed) / 11) - this.wide) * (1 - Math.exp(-d * 0.5));
     const u = this.stroke.uniforms;
     const cx = Math.floor(x / L) * L;
     const cz = Math.floor(z / L) * L;
