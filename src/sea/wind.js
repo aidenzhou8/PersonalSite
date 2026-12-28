@@ -166,7 +166,7 @@ export class Wind {
         const yaw = sea.camYaw + off;
         const x = sea.x - Math.sin(yaw) * far - c * LONG * 0.5;
         const z = sea.z - Math.cos(yaw) * far - s * LONG * 0.5;
-        r.at.set(x, 1.1 + Math.random() ** 1.5 * (2.5 + far * 0.16), z, 0);
+        r.at.set(x, 1.1 + Math.random() ** 1.5 * (1.5 + far * 0.07), z, 0);
         r.way.set(c, s, Math.random() * 40, 0);
       }
     }

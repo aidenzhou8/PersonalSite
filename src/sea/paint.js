@@ -1079,7 +1079,7 @@ export function ribbonMaterial(ribbons, colour) {
     ...OVER,
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
-      uniform vec4 uAt[${n}], uWay[${n}]; varying vec3 vP; varying float vU, vV, vA, vSeed;
+      uniform vec4 uAt[${n}], uWay[${n}]; uniform float uStill; varying vec3 vP; varying float vU, vV, vA, vSeed;
       vec3 path(vec4 at, vec4 way, float s, float strand){
         // they run together, draw apart in the middle, and rise and fall as they go
         float apart = strand * (.32 + .30 * sin(s * .13 + way.z + strand));
@@ -1097,7 +1097,7 @@ export function ribbonMaterial(ribbons, colour) {
         // pressed down just behind the tip, and lifted away to nothing
         float u = position.x, body = smoothstep(0., .22, u) * pow(max(0., 1. - u), 1.1) * 1.35;
         p += normalize(cross(to, eye) + .0001) * position.y * (.016 + far * .0019) * body * (strand == 0. ? 1.25 : .8);
-        vA = at.w < 0. ? 0. : smoothstep(0., 10., head - u * long_) * smoothstep(98., 66., at.w) * smoothstep(4., 11., far) * smoothstep(75., 48., far);
+        vA = at.w < 0. ? 0. : smoothstep(0., 10., head - u * long_) * smoothstep(98., 66., at.w) * smoothstep(7., 18., far) * (1. - smoothstep(0., .4, uStill)) * smoothstep(75., 48., far);
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
       }`,
     fragmentShader: /* glsl */ `
