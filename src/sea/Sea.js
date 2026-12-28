@@ -9,7 +9,6 @@ import { Sound } from "./sound";
 import { Cat, feeler, stroll } from "./cat";
 import { Rig } from "./rig";
 import { Finale, Stars } from "./finale";
-import { keep, recall } from "./memory";
 import { Trail } from "./trail";
 import { Wind } from "./wind";
 import { Wonders } from "./wonders";
@@ -27,7 +26,8 @@ export class Sea {
     this.on = on;
     this.sound = new Sound();
     this.wrap = wrap;
-    this.memory = recall();
+    // what has happened so far this visit. None of it is saved: every visit begins at the beginning
+    this.memory = { read: [], heard: [], awake: [], lit: false, friend: false, finished: false, sky: false };
     this.wx = { rain: 0, fog: 0, aurora: 0, kind: "clear", until: 55 + Math.random() * 50, wet: 0 };
     this.floating = 0;
     this.marks = {};
@@ -251,7 +251,7 @@ export class Sea {
       const other = new THREE.Vector3(0.75, feel.y(0.75, 3.1), 3.1);
       // whoever lives here comes out to say hello, and stays out after that
       this.friend = new Rig(this, "#8d8ba3");
-      this.friend.out = this.memory.friend ? 1 : 0;
+      this.friend.out = 0;
       this.friend.door = new THREE.Vector3(0, other.y, 1.5);
       this.friend.spot = other;
       t.group.add(this.friend);
@@ -306,7 +306,7 @@ export class Sea {
         beam.add(b);
       }
       t.group.add(beam);
-      this.light = { t, lamp, beam, m, on: 0, lit: this.memory.lit, seek: false };
+      this.light = { t, lamp, beam, m, on: 0, lit: false, seek: false };
       this.marks.light = t;
       const feel = feeler(tops.ground);
       t.shore = {
@@ -400,13 +400,12 @@ export class Sea {
     const spots = [["hello", 5, -30], ["work", -58, -58], ["papers", 58, -96], ["writing", 38, 46], ["chess", -52, 62]];
     this.bottles = spots.map(([id, x, z]) => {
       const t = this.place(x, z);
-      const read = this.memory.read.includes(id);
-      const m = this.mesh(read ? this.opened : this.sealed);
+      const m = this.mesh(this.sealed);
       m.scale.setScalar(1.25);
       const h = this.glowSprite(5.6, "#ffd9a0");
       h.position.y = 2.1;
       t.group.add(m, h);
-      return { id, t, m, h, read, home: [x, z], armed: true };
+      return { id, t, m, h, read: false, home: [x, z], armed: true };
     });
   }
 
@@ -632,7 +631,6 @@ export class Sea {
 
   remember(change) {
     Object.assign(this.memory, change);
-    keep(this.memory);
   }
 
   /** Seal every letter again and send them back to where they started. */

@@ -36,7 +36,6 @@ export class Wind {
     this.ring = null;
 
     this.letters = sea.bottles.map((b, k) => ({ b, bloom: P.U.uBloom.value[k], run: 0 }));
-    for (const { b, bloom } of this.letters) if (b.read) bloom.set(0, 0, EVERYWHERE, 1);
     this.climb();
 
     // three strokes to a bunch

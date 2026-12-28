@@ -75,8 +75,7 @@ export default function App() {
         },
         sail: () => {
           setSailed(true);
-          const n = s.memory.read.length;
-          if (n < LETTERS.length) setTimeout(() => say(n ? "Welcome back. The cat remembers you." : "The cat knows where the letters are."), 2500);
+          if (s.memory.read.length < LETTERS.length) setTimeout(() => say("The cat knows where the letters are."), 2500);
         },
         land: setLand,
         ashore: () => {
@@ -84,7 +83,6 @@ export default function App() {
           if (!s.memory.zoomed) say(`Drag to look around, ${zoom} to stand further back.`);
           else if (!s.memory.looked) say("Drag to look around. Hold still to sail on.");
           else setWhisper("");
-          s.remember({ ashore: true });
         },
         door: () => setWhisper(""),
         say,

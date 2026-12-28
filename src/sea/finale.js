@@ -27,7 +27,7 @@ export class Stars {
     this.ground = this.build(1, 9.5, 80);
     this.above = this.build(1.5, 6.5, 1);
     this.above.m.uniforms.uDraw.value = 2;
-    this.fade = sea.memory.sky ? 1 : 0;
+    this.fade = 0;
     this.pop = {};
     this.flights = [];
 

@@ -5,7 +5,7 @@ import * as K from "./creatures";
 import { feeler, stroll } from "./cat";
 
 // Some of the islands are asleep. Each wakes in its own way, stays awake for
-// good, and joins in the music. When the first five have, so does the sixth.
+// the rest of the visit, and joins in the music. When the first five have, so does the sixth.
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -105,7 +105,7 @@ export class Wonders {
     this.glowIn.position.set(x, 4, z);
     t.group.add(wall, motes, this.glowIn);
     this.part = 0;
-    this.lit = this.awake("falls") ? 0.35 : 0;
+    this.lit = 0;
     // the boat may go in: anywhere in the hall or the room, and nowhere else
     const half = den.w - 1.75;
     const wide = den.r - 2.3;
@@ -551,7 +551,7 @@ export class Wonders {
       t.group.add(g);
       return { g, l, r, k };
     });
-    this.out = this.awake("harp") ? 1 : 0;
+    this.out = 0;
   }
 
   /** Has the boat just sailed under this span? */
@@ -640,7 +640,7 @@ export class Wonders {
     this.fins = [part("fore", R * 0.92, -1.5, -R * 0.72), part("fore", -R * 0.92, -1.5, -R * 0.72, -1), part("hind", R * 0.8, -1.5, R * 1.02), part("hind", -R * 0.8, -1.5, R * 1.02, -1)];
     g.visible = false;
     t.group.add(g);
-    this.beast = { g, t, solid, small: solid.r, wide: R * 1.52, up: this.awake("turtle") ? 1 : 0, open: this.awake("turtle") ? 1 : 0, yaw: 0, v: 0, beat: 0, next: 0 };
+    this.beast = { g, t, solid, small: solid.r, wide: R * 1.52, up: 0, open: 0, yaw: 0, v: 0, beat: 0, next: 0 };
     const { route, stay } = t.shore;
     t.shore.route = (boat) => route(boat);
     t.shore.stay = (cat, dt) => {
