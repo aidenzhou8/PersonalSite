@@ -226,20 +226,21 @@ const COMMON = /* glsl */ `
   // Mist, in ink: banks of it lying about on the water, with the wind moving them on. They stand at four
   // distances, but always in the same places in the world, so one island goes behind them as another comes
   // out. How thick they are in each direction has been worked out beforehand: see banksMaterial.
+  // They lie low: they take the feet of things and leave the rest standing clear, however thick the weather.
   uniform sampler2D uBanks; uniform vec2 uBlown; uniform float uMist;
   float veil(vec3 d, float dist){
     float flat_ = max(length(d.xz), .02), a = d.x / (abs(d.x) + abs(d.z) + .0001);
     vec4 n = texture2D(uBanks, vec2(d.z >= 0. ? .25 - .25 * a : .75 + .25 * a, .5));
     vec4 t = vec4(34., 66., 112., 176.);
     vec4 y = max(cameraPosition.y + d.y / flat_ * (t + uBack), 0.);
-    vec4 top = mix(vec4(5.), vec4(24.), smoothstep(.40, .78, n)) * (1. + uFog * 1.2);
-    vec4 bank = smoothstep(.45 - .20 * uFog, .66 - .10 * uFog, n) * (1. - smoothstep(top * .30, top, y)) * smoothstep(t * .82, t * 1.12, vec4(dist)) * uMist;
+    vec4 top = mix(vec4(4.), vec4(13.), smoothstep(.40, .78, n)) + uFog * 2.5;
+    vec4 bank = smoothstep(.45 - .20 * uFog, .66 - .10 * uFog, n) * (1. - smoothstep(top * .30, top, y)) * smoothstep(t * .82, t * 1.12, vec4(dist)) * uMist * vec4(.55, .7, .75, .75);
     bank = 1. - bank;
-    return 1. - bank.x * bank.y * bank.z * bank.w;
+    return (1. - bank.x * bank.y * bank.z * bank.w) * .92;
   }
   // weather between the eye and a thing: fog swallows, rain only veils
   vec3 murk(vec3 col, vec3 d, float dist){
-    float f = uFog * .98 * (1. - exp(-pow(dist / 46., 1.7))) * (1. - .62 * uInk);
+    float f = uFog * .98 * (1. - exp(-pow(dist / mix(46., 110., uInk), 1.7))) * (1. - .66 * uInk);
     f = max(f, uRain * .6 * (1. - exp(-dist / 150.)));
     if(uInk > 0. && dist > 27.) f = 1. - (1. - f) * (1. - veil(d, dist) * uInk * (1. - keep * .35));
     return mix(col, far_(d), f);
@@ -254,8 +255,8 @@ const COMMON = /* glsl */ `
     if(uInk > 0.){
       // in ink, a thing further off is one paler wash, and its feet are bare paper
       float g = 1. - exp(-pow(dist / 125., 2.2));
-      col = mix(col, mix(uHor, mix(uMid, uShade, .75), mix(.62, .26, smoothstep(90., 230., dist))), g * .92 * uInk * (1. - keep * .9));
-      mist = mix(mist, exp(-max(y - 1., 0.) * .085) * smoothstep(34., 150., dist) * (1. - keep * .75), uInk);
+      col = mix(col, mix(uHor, mix(uMid, uShade, .75), mix(.88, .66, smoothstep(80., 240., dist))), g * .92 * uInk * (1. - keep * .9));
+      mist = mix(mist, exp(-max(y - .5, 0.) * .26) * smoothstep(40., 170., dist) * .92 * (1. - keep * .75), uInk);
     }
     return murk(mix(col, far_(d), mist), d, dist);
   }
@@ -433,13 +434,15 @@ const SKY = /* glsl */ `
         k = summit(k, d);
         k = range(k, d, 3.1, .016, .078, .35, 4.7, .46, .55, 0.);
         k = range(k, d, 8.5, .006, .034, .5, 23.1, .62, .62, 0.);
-        // in ink only their heads are painted
-        k = mix(k, bare, uInk * mix(.18, 1., smoothstep(.12, .035, d.y + (noise(d.xz * 9.) - .5) * .05)));
+        // in ink they're one wash each, darkest along the top, and their feet are bare paper
+        k = mix(k, bare, uInk * smoothstep(.052, .008, d.y + (noise(d.xz * 9.) - .5) * .022));
+        // and snow is only the paper, left alone
+        k = mix(k, min(k * k / max(bare, vec3(.2)), bare * 1.02), uInk * mix(.6, 1., smoothstep(-.02, .06, dot(k - bare, vec3(.33)))) * (1. - uNight));
         k = mix(k, skyBase(d), uRain * .45 * smoothstep(.3, .1, d.y));
         k = mix(k, uHor, exp(-max(d.y, 0.) * 70.) * .6);
         k = mix(k, far_(d), smoothstep(0., -.03, d.y));
-        k = mix(k, far_(d), uFog * .96 * smoothstep(.62, .06, d.y) * (1. - .5 * uInk));
-        if(uInk > 0. && d.y < .42) k = mix(k, far_(d), veil(d, 400.) * uInk);
+        k = mix(k, far_(d), uFog * .96 * smoothstep(.62, .06, d.y) * (1. - .72 * uInk));
+        if(uInk > 0. && d.y < .42) k = mix(k, far_(d), veil(d, 400.) * uInk * .6);
         return k;
       }
 `;
