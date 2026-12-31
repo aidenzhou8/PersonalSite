@@ -31,7 +31,7 @@ export const WORLD = [
 
   // small green places
   { kind: "meadow", at: [-130, 62], R: 9.5, h: 3.4, face: 0.6, seed: 61, land: "rose", trees: 4, tree: "willow", bloom: "iris", lift: 12 },
-  { kind: "meadow", id: "turtle", at: [106, 8], R: 8, h: 2.9, face: -1.2, seed: 62, land: "chalk", trees: 2, warm: true, lift: 19 },
+  { kind: "meadow", at: [106, 8], deep: 5, R: 8, h: 2.9, face: -1.2, seed: 62, land: "chalk", trees: 2, warm: true, lift: 19 },
   { kind: "meadow", at: [-36, 132], R: 8.5, h: 3, face: 2.8, seed: 63, land: "gold", trees: 1, tall: 4, lift: 14 },
   { kind: "meadow", at: [172, -152], R: 10.5, h: 4, face: 1.4, seed: 64, land: "slate", trees: 5, tree: "bamboo", lift: 22 },
   { kind: "meadow", at: [2, -254], R: 12, h: 4.4, face: -0.6, seed: 65, land: "rose", trees: 3, tall: 5, lift: 17 },

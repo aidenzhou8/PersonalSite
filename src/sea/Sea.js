@@ -10,6 +10,7 @@ import { Cat, feeler, stroll } from "./cat";
 import { Rig } from "./rig";
 import { Finale, Stars } from "./finale";
 import { Trail } from "./trail";
+import { Kites } from "./kites";
 import { Wind } from "./wind";
 import { Wonders } from "./wonders";
 
@@ -18,6 +19,7 @@ const L = 560;
 const wrap = (d) => d - L * Math.round(d / L);
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const tmp = new THREE.Vector3();
+const pointing = new THREE.Raycaster();
 const goal = new THREE.Vector3();
 
 export class Sea {
@@ -133,6 +135,7 @@ export class Sea {
     this.wonders = new Wonders(this, this.found);
     this.stars = new Stars(this);
     this.wind = new Wind(this);
+    this.kites = new Kites(this);
     this.trail = new Trail(this);
     this.rain = this.mesh(T.rainGeometry(this.phone ? 2200 : 5200), P.rainMaterial());
     this.rain.frustumCulled = false;
@@ -478,8 +481,8 @@ export class Sea {
         F.plant(p, crown, { kind: "bush", count: dome ? 14 : 5, size: () => 0.8 + rand() * 0.7, rand, room: 0.7, leaves: rand() > 0.7 ? F.LEAVES.warm : F.LEAVES.green });
       }
     } else {
-      // the smallest rocks stay in the sea, and a turtle is flatter underneath than an island would be
-      deep = kind === "skerries" ? 0 : id === "turtle" ? 5 : G.depth(spec.R);
+      // the smallest rocks stay in the sea
+      deep = kind === "skerries" ? 0 : spec.deep ?? G.depth(spec.R);
       isle = G[kind]({ ...spec, deep, rand });
       const grand = kind === "mountain";
       tops = G.lay(p, isle, grand ? { rings: 64, spokes: 176 } : kind === "meadow" ? { rings: 30, spokes: 88 } : { rings: 46, spokes: 132 });
@@ -540,17 +543,7 @@ export class Sea {
     }
     const t = this.place(x, z, { lift, deep, solids });
     this.terrain.push(...stacks.map((q) => ({ thing: t, ...q })));
-    if (isle && id !== "turtle") this.chart(t, isle);
-    else if (isle) {
-      // this one turns, and its ground turns with it
-      const turned = (f) => (a, b) => {
-        const c = Math.cos(t.group.rotation.y);
-        const s = Math.sin(t.group.rotation.y);
-        return f(a * c - b * s, a * s + b * c);
-      };
-      this.chart(t, { ...isle, height: turned(isle.height), coast: turned(isle.coast), under: turned(isle.under) });
-      t.alive = true;
-    }
+    if (isle) this.chart(t, isle);
     t.group.add(this.mesh(p.build(), mat), ...extra);
     if (mist) t.group.add(this.veil(mist, spec.R ?? 16, rand));
     if (kind === "plateau") this.falls = t;
@@ -618,7 +611,6 @@ export class Sea {
     const known = new Set();
     for (const q of this.terrain) {
       known.add(q.thing);
-      if (q.thing.alive) continue; // there's no shallow water round one of them. Nobody has noticed
       stain(q.thing.x + (q.dx ?? 0), q.thing.z + (q.dz ?? 0), q.reach, q.coast);
     }
     for (const s of this.solids) if (!known.has(s.thing)) stain(s.thing.x + s.dx, s.thing.z + s.dz, s.r, (x, z) => (s.r - Math.hypot(x, z)) * 1.6);
@@ -798,7 +790,7 @@ export class Sea {
         return;
       }
       if (!this.pointer) {
-        el.style.cursor = this.overOrb(x, y) ? "grab" : "";
+        el.style.cursor = this.overOrb(x, y) ? "grab" : this.overBottle(x, y) ? "pointer" : "";
         return;
       }
       const p = this.pointer;
@@ -863,8 +855,23 @@ export class Sea {
     return false;
   }
 
+  overBottle(x, y) {
+    if (this.paused || this.away) return false;
+    pointing.setFromCamera({ x, y }, this.camera);
+    return Boolean(this.bottleAt(pointing.ray));
+  }
+
   setHour(t) {
     this.hour = ((t % 1) + 1) % 1;
+  }
+
+  /** The bottle you're pointing at, or at the kite above it. Further off, you needn't be so exact. */
+  bottleAt(ray) {
+    const by = (at, r) => {
+      const d = at.distanceTo(this.camera.position);
+      return d < 150 && ray.distanceToPoint(at) < Math.max(r, d * 0.035);
+    };
+    return this.bottles.find((b) => by(b.m.getWorldPosition(tmp), 2.2) || (!b.read && by(b.kite.at, 2.4)));
   }
 
   tap(x, y) {
@@ -879,7 +886,8 @@ export class Sea {
       return;
     }
     if (this.away) return;
-    for (const b of this.bottles) if (close(b.m, 2.2)) return this.open(b);
+    const b = this.bottleAt(ray.ray);
+    if (b) return this.open(b);
     for (const s of this.stones) if (hit(s.m)) return this.ring(s);
     if (hit(this.light.t.group.children[0])) return this.kindle();
     const w = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
@@ -1049,6 +1057,7 @@ export class Sea {
     this.wind.update(dt, night);
     this.sail(dt);
     this.moveWorld(dt, night);
+    this.kites.update(dt);
     this.moveCreatures(dt, night);
     this.lamps(night);
     this.wonders.update(dt, night);
@@ -1235,7 +1244,14 @@ export class Sea {
     for (const q of this.bottles) {
       const d = Math.hypot(wrap(q.t.x - this.x), wrap(q.t.z - this.z));
       if (d > 14) q.armed = true;
-      if (d < 3.4 && q.armed && !q.read && !this.paused && !this.away) this.open(q);
+      if (q.read || !q.armed || this.paused || this.away || this.cat.state !== "aboard") continue;
+      // it comes to meet you
+      if (go > 0 && d < 24) {
+        const pull = (3.4 * (1 - d / 24) + 0.8) * dt / Math.max(d, 1);
+        q.t.x += wrap(this.x - q.t.x) * pull;
+        q.t.z += wrap(this.z - q.t.z) * pull;
+      }
+      if (d < 5) this.open(q);
     }
     this.going = go !== 0;
     this.boatGlow.material.opacity = P.U.uNight.value * (0.42 - 0.14 * P.U.uMost.value);
@@ -1257,7 +1273,7 @@ export class Sea {
       o.tall ??= new THREE.Box3().setFromObject(o.group).max.y - o.group.position.y + 2;
       const down = Math.max(0, Math.hypot(x - this.x, z - this.z) - 172) / 92;
       const up = o.lift * this.floating - down * down * (o.tall + o.lift * this.floating) * low;
-      o.group.position.set(x, up + (o.rise ?? 0) + Math.sin(t * 0.35 + o.phase) * 0.9 * this.floating, z);
+      o.group.position.set(x, up + Math.sin(t * 0.35 + o.phase) * 0.9 * this.floating, z);
     }
 
     const day = 1 - 0.8 * P.U.uMost.value * (1 - night); // on white paper a glow is only a smudge
@@ -1360,15 +1376,14 @@ export class Sea {
     const fx = -Math.sin(this.heading);
     const fz = -Math.cos(this.heading);
 
-    // The whale keeps to the water until the ending. After that, some nights are spent out of it.
+    // the whale keeps to the water, until the ending
     const w = this.whale;
     this.pod ||= new THREE.Vector3(0, 0, -62);
     this.pod.x = damp(this.pod.x, this.x + fx * 62, 0.16, dt);
     this.pod.z = damp(this.pod.z, this.z + fz * 62, 0.16, dt);
     w.a += dt * 0.085;
-    const aloft = this.memory.finished ? THREE.MathUtils.smoothstep(night, 0.35, 0.9) : 0;
     if (!this.finale?.carry(w)) {
-      w.rise = this.finale ? damp(w.rise ?? -5, -20, 0.42, dt) : damp(w.rise ?? -5, aloft ? 25 * aloft + Math.sin(t * 0.21) * 5 : -4.6 + Math.sin(t * 0.33) * 4.4, 0.3, dt);
+      w.rise = this.finale ? damp(w.rise ?? -5, -20, 0.42, dt) : damp(w.rise ?? -5, -4.6 + Math.sin(t * 0.33) * 4.4, 0.3, dt);
       const old = w.position.clone();
       w.position.set(this.pod.x + Math.cos(w.a) * 46, w.rise, this.pod.z + Math.sin(w.a) * 30);
       const v = w.position.clone().sub(old);

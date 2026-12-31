@@ -2,16 +2,15 @@ import * as THREE from "three";
 import * as P from "./paint";
 import * as T from "./things";
 import * as K from "./creatures";
-import { feeler, stroll } from "./cat";
+import { feeler } from "./cat";
 
 // Some of the islands are asleep. Each wakes in its own way, stays awake for
-// the rest of the visit, and joins in the music. When the first five have, so does the sixth.
+// the rest of the visit, and joins in the music.
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const FIRST = ["falls", "peak", "sheep", "deer", "harp"];
 
 export class Wonders {
   /** `found`: what Sea made for each name in the chart. */
@@ -26,7 +25,6 @@ export class Wonders {
     this.makeFlock(found.sheep);
     this.makeDeer(found.deer);
     this.makeHarp(found.harp);
-    this.makeTurtle(found.turtle);
   }
 
   awake(id) {
@@ -38,7 +36,6 @@ export class Wonders {
     if (this.awake(id)) return;
     sea.remember({ awake: [...sea.memory.awake, id] });
     sea.sound.chord([0, 4, 7, 9, 12, 14], 0.1, 0.14);
-    this.stir = sea.time + 14;
   }
 
   /** From the boat: how far, and which way. */
@@ -56,7 +53,6 @@ export class Wonders {
     this.flock(dt);
     this.deer(dt, night);
     this.harp(dt, night);
-    this.turtle(dt, night);
   }
 
   // ------------------------------------------------- the cave under the falls
@@ -176,19 +172,12 @@ export class Wonders {
       },
       arrive: () => (this.call = 0),
       leave: () => (this.call = null),
-      stay: (cat, dt) => cat.face(this.elder.visible ? Math.atan2(cat.world.x - this.elder.position.x, cat.world.z - this.elder.position.z) : cat.yaw, dt),
     };
     this.clouds = new THREE.Mesh(K.cloudsGeometry(), P.cloudsMaterial());
     this.clouds.frustumCulled = false;
     this.clouds.renderOrder = 4;
     this.clouds.visible = false;
     sea.scene.add(this.clouds);
-    this.elder = sea.mesh(K.whiten(T.whaleGeometry()), P.gouache({ swim: true, cloud: 0.45 }));
-    this.elder.rotation.order = "YXZ";
-    this.elder.scale.setScalar(1.7);
-    this.elder.visible = false;
-    this.elder.frustumCulled = false;
-    sea.scene.add(this.elder);
     this.call = null;
   }
 
@@ -204,7 +193,7 @@ export class Wonders {
     if (this.clouds.visible) this.clouds.position.set(sea.camera.position.x, 25 + (sea.floating > 0.02 ? 22 * sea.floating : 0), sea.camera.position.z);
     this.level.wind = sea.away ? 0 : smoothstep(cat.world.y, 14, 60) * (sea.follow ?? 0) * 0.5;
 
-    // it calls; there's a silence; and something answers
+    // it calls, and the mountains call back
     if (this.call !== null) {
       const was = this.call;
       this.call += dt;
@@ -214,43 +203,8 @@ export class Wonders {
         sea.sound.meow();
       }
       for (const [s, vol] of [[2.5, 0.024], [3.3, 0.011]]) if (at(s) && sea.sound.on) sea.sound.slide(520, 800, 0.5, vol, "triangle");
-      if (at(5.6)) {
-        sea.sound.slide(58, 104, 6, 0.16);
-        sea.sound.slide(116, 208, 5.6, 0.05);
-      }
-      if (at(7)) this.rise();
-      if (at(16)) this.wake("peak");
+      if (at(5)) this.wake("peak");
     }
-    // after that, some evenings, you can see it from the water
-    if (this.awake("peak") && !this.elder.visible && !sea.away && this.to(t).d < 190 && sea.time > (this.again ?? 25)) this.rise();
-    if (this.elder.visible) this.swim(dt, t);
-  }
-
-  /** Up out of the clouds, past the summit, and down into them again. */
-  rise() {
-    const { sea } = this;
-    const yaw = sea.camYaw + (sea.turned ?? 0);
-    this.arc = { k: 0, a: Math.atan2(-Math.cos(yaw), -Math.sin(yaw)) };
-    this.elder.visible = true;
-  }
-
-  swim(dt, t) {
-    const { sea, elder, arc } = this;
-    arc.k += dt / 30;
-    const place = (k) => {
-      const a = arc.a + (k - 0.42) * 3.5;
-      const r = 38 + 16 * Math.abs(k - 0.45);
-      return V(this.top.x + Math.cos(a) * r, this.top.y - 58 + 64 * Math.sin(Math.PI * clamp(k, 0, 1)) ** 0.8, this.top.z + Math.sin(a) * r);
-    };
-    const p = place(arc.k);
-    const v = place(arc.k + 0.01).sub(p);
-    elder.position.copy(p).add(t.group.position);
-    elder.rotation.set(Math.atan2(v.y, Math.hypot(v.x, v.z)) * 0.8, Math.atan2(-v.x, -v.z), -0.2);
-    elder.scale.setScalar(1.7 * smoothstep(arc.k, 0, 0.05) * smoothstep(1 - arc.k, 0, 0.05) + 0.001);
-    if (arc.k < 1) return;
-    elder.visible = false;
-    this.again = sea.time + 70 + Math.random() * 60;
-    if (this.call !== null) this.call = 4.4; // stay, and it comes round again
   }
 
   // ----------------------------------------------------------------- the sheep
@@ -582,190 +536,6 @@ export class Wonders {
       l.rotation.z = -f;
       r.rotation.z = f;
     }
-  }
-
-  // ---------------------------------------------------------------- the turtle
-
-  makeTurtle({ t, isle, solid }) {
-    const { sea } = this;
-    const R = isle.R;
-    const geo = K.turtleGeometry(R);
-    const g = new THREE.Group();
-    const part = (name, x, y, z, flip = 1) => {
-      const m = sea.mesh(geo[name]);
-      const o = new THREE.Group();
-      m.scale.x = flip;
-      o.add(m);
-      o.position.set(x, y, z);
-      g.add(o);
-      return o;
-    };
-    part("rim", 0, 0, 0);
-    this.head = part("head", 0, -4.6, -R * 1.36);
-    this.head.rotation.order = "YXZ";
-    this.lids = [-1, 1].map((s) => {
-      const m = sea.mesh(geo.lid);
-      m.position.set(s * 1.34, 1, -1.95);
-      this.head.add(m);
-      return m;
-    });
-    this.fins = [part("fore", R * 0.92, -1.5, -R * 0.72), part("fore", -R * 0.92, -1.5, -R * 0.72, -1), part("hind", R * 0.8, -1.5, R * 1.02), part("hind", -R * 0.8, -1.5, R * 1.02, -1)];
-    g.visible = false;
-    t.group.add(g);
-    this.beast = { g, t, solid, small: solid.r, wide: R * 1.52, up: 0, open: 0, yaw: 0, v: 0, beat: 0, next: 0 };
-    const { route, stay } = t.shore;
-    t.shore.route = (boat) => route(boat);
-    t.shore.stay = (cat, dt) => {
-      if (this.beast.open < 1) return stay(cat, dt);
-      cat.pose = null;
-      cat.face(0, dt); // looking where it's going
-    };
-    t.shore.leave = () => (this.beast.tow = null);
-  }
-
-  turtle(dt) {
-    const { sea, beast: b } = this;
-    const { t } = b;
-    const { d } = this.to(t);
-    if (b.up === 0 && !b.waking) {
-      if (!FIRST.every((id) => this.awake(id)) || sea.time < (this.stir ?? 0) || sea.away || sea.cat.state !== "aboard" || sea.floating > 0.1) return;
-      // the others are up. From wherever you are, you feel it
-      if (!this.felt) {
-        this.felt = true;
-        sea.sound.slide(41, 52, 7, 0.2);
-        sea.nudge(1.6);
-      }
-      if (d > 62) return;
-      b.waking = 0.001;
-      sea.sound.slide(49, 74, 8, 0.18);
-    }
-    b.g.visible = true;
-    if (b.open < 1) {
-      b.waking += dt;
-      b.up = smoothstep(b.waking, 0.5, 8);
-      b.open = smoothstep(b.waking, 7.5, 9);
-      if (Math.random() < dt * 9) {
-        const a = Math.random() * 6.28;
-        sea.drop(t.group.position.x + Math.cos(a) * 11, t.group.position.z + Math.sin(a) * 11, 1.8);
-      }
-      if (b.open >= 1) {
-        this.wake("turtle");
-        sea.sound.chord([-5, 0, 2, 5, 7, 10, 12, 15], 0.12, 0.24);
-      }
-    }
-    b.solid.r = lerp(b.small, b.wide, b.up); // the shell reaches further than the grass did
-    t.rise = b.up * 1.35 + Math.sin(sea.time * 0.8) * 0.12 * b.up;
-    if (b.open === 1 && !sea.away) this.wander(dt, b, d);
-    // blinks, breathes, looks about; the flippers row
-    const { time } = sea;
-    const blink = Math.sin(time * 0.61) > 0.995 || Math.sin(time * 0.37 + 2) > 0.996 ? 1 : 0;
-    const shut = Math.max(1 - b.open, blink);
-    this.blink = damp(this.blink ?? 1, shut, 14, dt);
-    for (const m of this.lids) m.scale.set(1, lerp(0.42, 1, this.blink), 1).multiplyScalar(lerp(0.96, 1.04, this.blink)), (m.position.y = lerp(1.42, 1, this.blink));
-    this.head.position.y = lerp(-4.6, 0.55, b.up) + Math.sin(time * 0.8 + 0.8) * 0.16;
-    const eye = b.tow ? 0 : clamp(near(Math.atan2(t.group.position.x - sea.x, t.group.position.z - sea.z) - b.yaw), -0.6, 0.6);
-    this.head.rotation.y = damp(this.head.rotation.y, eye * (d < 60 ? 1 : 0) + Math.sin(time * 0.23) * 0.12, 0.8, dt);
-    this.head.rotation.x = 0.06 + Math.sin(time * 0.8) * 0.03;
-    b.beat += dt * (0.5 + b.v * 0.34);
-    this.fins.forEach((f, k) => {
-      const s = k % 2 ? -1 : 1;
-      const w = Math.sin(b.beat - (k > 1 ? 1.2 : 0));
-      f.rotation.set(Math.cos(b.beat) * 0.25, s * (w * 0.42 - 0.1), s * (w * 0.2 - 0.08));
-    });
-  }
-
-  /** It goes round and about, never far away. With the cat on its back, it takes you with it. */
-  wander(dt, b, d) {
-    const { sea } = this;
-    const { t } = b;
-    const riding = sea.cat.state === "there" && sea.cat.thing === t;
-    if (riding && !b.tow) {
-      const p = t.group.worldToLocal(sea.boat.position.clone());
-      b.tow = { x: p.x, z: p.z, turn: near(sea.heading - b.yaw) };
-      const places = [...sea.bottles.filter((q) => !q.read).map((q) => q.t), ...Object.values(sea.marks)];
-      const seen = (b.been ||= new Set());
-      const next = places.filter((q) => !seen.has(q)).sort((x, y) => this.to(x).d - this.to(y).d);
-      b.goal = next.find((q) => this.to(q).d > 55) ?? next[0];
-      if (!b.goal) seen.clear();
-      sea.sound.slide(62, 88, 4, 0.12);
-    }
-    const pos = [t.x, t.z];
-    let gx;
-    let gz;
-    if (b.tow && b.goal) {
-      gx = sea.wrap(b.goal.x - t.x);
-      gz = sea.wrap(b.goal.z - t.z);
-      if (Math.hypot(gx, gz) < 34) {
-        b.been.add(b.goal);
-        b.goal = null;
-        b.rest = sea.time + 14;
-      }
-    }
-    if (!b.tow || !b.goal) {
-      // a slow circle about the boat
-      const a = Math.atan2(sea.wrap(t.z - sea.z), sea.wrap(t.x - sea.x)) + 0.35;
-      gx = sea.wrap(sea.x + Math.cos(a) * 44 - t.x);
-      gz = sea.wrap(sea.z + Math.sin(a) * 44 - t.z);
-      if (b.tow) {
-        gx = gz = 0;
-        if (sea.time > (b.rest ?? 0)) b.tow = null; // and, after a while, on to the next
-      }
-    }
-    // round things, not through them
-    const len = Math.hypot(gx, gz) || 1;
-    let wx = gx / len;
-    let wz = gz / len;
-    let tight = 1;
-    for (const s of sea.solids) {
-      if (s.thing === t) continue;
-      const dx = sea.wrap(t.x - s.thing.x - s.dx);
-      const dz = sea.wrap(t.z - s.thing.z - s.dz);
-      const gap = Math.hypot(dx, dz) - s.r - (b.tow ? 19 : 15);
-      if (gap > 15) continue;
-      const k = (1 - Math.max(-0.6, gap) / 15) ** 2 * 1.5;
-      const m = Math.hypot(dx, dz) || 1;
-      const way = Math.sign(dx * wz - dz * wx) || 1;
-      wx += ((dx / m) * 1.1 + (dz / m) * 0.8 * -way) * k;
-      wz += ((dz / m) * 1.1 - (dx / m) * 0.8 * -way) * k;
-      if (gap < 0) tight = 0.6;
-    }
-    const near_ = !b.tow && d < 24 && sea.cat.state !== "aboard"; // holds still to be boarded
-    const waits = !b.tow && d < 21;
-    const pace = near_ || waits || (gx === 0 && gz === 0) ? 0 : b.tow ? 7.2 : clamp(len * 0.12, 1.2, 4.2);
-    b.v = damp(b.v, pace * tight, 0.5, dt);
-    if (pace) b.yaw += clamp(near(Math.atan2(-wx, -wz) - b.yaw) * 0.8, -0.34, 0.34) * dt;
-    t.x -= Math.sin(b.yaw) * b.v * dt;
-    t.z -= Math.cos(b.yaw) * b.v * dt;
-    // never up against anything, with room for the boat when there's one alongside
-    for (const s of sea.solids) {
-      if (s.thing === t) continue;
-      const dx = sea.wrap(t.x - s.thing.x - s.dx);
-      const dz = sea.wrap(t.z - s.thing.z - s.dz);
-      const m = Math.hypot(dx, dz) || 1;
-      const short = s.r + (b.tow ? 17.5 : 13.5) - m;
-      if (short <= 0) continue;
-      const k = Math.min(short, dt * (1.5 + short)) / m;
-      t.x += dx * k;
-      t.z += dz * k;
-    }
-    t.group.rotation.y = b.yaw;
-    if (b.v > 0.8 && Math.random() < dt * b.v * 0.7) {
-      const side = Math.random() < 0.5 ? -1 : 1;
-      const c = Math.cos(b.yaw);
-      const s = Math.sin(b.yaw);
-      sea.drop(t.group.position.x + c * side * 11 + s * 4, t.group.position.z - s * side * 11 + c * 4, 1.2);
-    }
-    if (!b.tow) return;
-    // the boat goes along beside it
-    const c = Math.cos(b.yaw);
-    const s = Math.sin(b.yaw);
-    if (!riding) return;
-    sea.x += t.x - pos[0] + (b.tow.x * c + b.tow.z * s) - sea.wrap(sea.x - pos[0]);
-    sea.z += t.z - pos[1] + (-b.tow.x * s + b.tow.z * c) - sea.wrap(sea.z - pos[1]);
-    b.tow.turn = damp(b.tow.turn, 0, 0.25, dt);
-    const turn = near(b.yaw + b.tow.turn - sea.heading) * (1 - Math.exp(-2 * dt));
-    sea.heading += turn;
-    sea.camYaw += turn * 0.6;
   }
 }
 

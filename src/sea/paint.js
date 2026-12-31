@@ -643,7 +643,7 @@ const FRAG = /* glsl */ `
     if(uInk > 0.){
       // everything is ink but red things, blossom, and leaves that have turned
       float l = dot(a, vec3(.3, .55, .15)), mine = step(vB.y, -.9);
-      loud = mix(smoothstep(.17, .30, a.r - max(a.g, a.b)), max(vB.x, 0.), mine);
+      loud = mix(max(smoothstep(.17, .30, a.r - max(a.g, a.b)), step(.5, vB.x)), max(vB.x, 0.), mine);
       vec3 ink = vec3(l * mix(.62, 1., smoothstep(.34, .70, l)));
       // a leaf is one touch of the brush, wet or dry
       ink = mix(ink, vec3(.05 + .66 * smoothstep(.26, .80, l)), mine * step(.02, vS));

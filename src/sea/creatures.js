@@ -101,66 +101,6 @@ export function deerGeometry(n, home, rand) {
   return buffer({ position: [pos, 3], leg: [leg, 3], from: [from, 3], seed: [seed, 1] });
 }
 
-// --------------------------------------------------------------- turtle
-
-const SKIN = [C("#4f8581"), C("#8db79c"), C("#e9dfc0")];
-
-/** What was under the island. Head, lids and flippers move by themselves. */
-export function turtleGeometry(R) {
-  const skin = (col, v, n) => {
-    const spot = fbm(v.x * 1.5 + 20, v.z * 1.5 + v.y * 1.2, 5, 3);
-    col.copy(SKIN[0]).lerp(SKIN[1], clamp((spot - 0.42) * 5, 0, 1));
-    if (n.y < -0.35) col.lerp(SKIN[2], 0.7);
-  };
-  const make = (f) => {
-    const p = new Pile();
-    f(p);
-    return p.build();
-  };
-  // the edge of the shell, a plate at a time
-  const A = 104;
-  const rows = [[0.8, 0.35], [0.95, 0.34], [1.1, -0.05], [1.26, -0.75], [1.36, -1.5], [1.33, -2.1], [1.05, -3.2], [0.4, -3.8]];
-  const pos = [];
-  const idx = [];
-  rows.forEach(([r, y], j) => {
-    for (let i = 0; i < A; i++) {
-      const a = (i / A) * Math.PI * 2;
-      const plate = Math.abs(((i / 8) % 1) - 0.5) * 2;
-      const k = R * r * (1 + (j > 1 && j < 6 ? 0.045 * (1 - plate ** 3) : 0));
-      pos.push(Math.sin(a) * k, y + (j > 0 && j < 6 ? 0.22 * (1 - plate ** 4) : 0), Math.cos(a) * k * 1.1);
-      if (j) idx.push((j - 1) * A + i, j * A + i, (j - 1) * A + ((i + 1) % A), (j - 1) * A + ((i + 1) % A), j * A + i, j * A + ((i + 1) % A));
-    }
-  });
-  const rim = buffer({ position: [pos, 3] }, idx);
-  rim.computeVertexNormals();
-  const shades = [C("#a97f63"), C("#c79b70"), C("#8f6a62")];
-  return {
-    rim: make((p) => p.add(rim, M(), (col, v, n, k) => {
-      const i = k % A;
-      const plate = Math.abs(((i / 8) % 1) - 0.5) * 2;
-      col.copy(shades[Math.floor(i / 8) % 3]);
-      if (plate > 0.86) col.multiplyScalar(0.66);
-      if (Math.floor(k / A) > 4) col.copy(SKIN[2]);
-    })),
-    head: make((p) => {
-      p.add(ball, M(0, -0.5, 2.6, 1.45, 1.25, 3.4, -0.12), skin);
-      p.add(ball, M(0, 0.55, -1.2, 1.75, 1.42, 2.15, 0.06), skin);
-      p.add(ball, M(0, 0.2, -2.7, 1.05, 0.8, 0.95, 0.2), skin);
-      for (const s of [-1, 1]) {
-        p.add(ball, M(s * 1.36, 0.95, -1.95, 0.4, 0.46, 0.46), "#1d2030");
-        p.add(ball, M(s * 1.68, 1.14, -2.16, 0.11), "#fff8ea", { glow: 1 });
-        p.add(ball, M(s * 0.3, 0.55, -3.52, 0.07), "#2f4f52");
-      }
-    }),
-    lid: make((p) => p.add(ball, M(0, 0, 0, 0.5, 0.56, 0.56), skin)),
-    fore: make((p) => {
-      p.add(ball, M(3.7, -0.1, 0.7, 4.1, 0.34, 1.45, 0, -0.32, -0.05), skin);
-      p.add(ball, M(1.1, 0, 0, 1.7, 0.6, 1.3), skin);
-    }),
-    hind: make((p) => p.add(ball, M(1.9, -0.1, 0.7, 2.3, 0.3, 1.15, 0, -0.5, 0), skin)),
-  };
-}
-
 // ---------------------------------------------------------- harp strings
 
 /** Ribbons from one tower to the next. `lines` are [from, to] pairs. */
@@ -204,22 +144,6 @@ export function cloudsGeometry(sheets = 8, size = 640, gap = 0.95) {
       }
   }
   return buffer({ position: [pos, 3], layer: [layer, 1] }, idx);
-}
-
-/** The whale's elder relation, who keeps to the upper air. */
-export function whiten(geometry) {
-  const t = geometry.attributes.tint;
-  const n = geometry.attributes.normal;
-  const c = V();
-  const a = C("#fffaf2");
-  const b = C("#c9bfdc");
-  for (let k = 0; k < t.count; k++) {
-    if (t.getX(k) < 0.03) continue; // the eyes stay dark
-    c.fromBufferAttribute(n, k);
-    const u = clamp(0.4 - c.y * 0.6, 0, 1);
-    t.setXYZ(k, lerp(a.r, b.r, u), lerp(a.g, b.g, u), lerp(a.b, b.b, u));
-  }
-  return geometry;
 }
 
 // --------------------------------------------------------- cave paintings
