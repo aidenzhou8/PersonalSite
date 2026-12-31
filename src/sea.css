@@ -17,6 +17,14 @@
   -webkit-user-select: none;
 }
 
+/* the paper it's painted on, before there's anything on it */
+.sea.paper {
+  background: linear-gradient(#e6d3bd, #efdfc9 45%, #e9dcc9);
+}
+/* at night the words are pale, so the paper isn't */
+.sea.paper:not(.ink) {
+  background: #1f212c;
+}
 /* painted in ink, by day: dark words on pale paper */
 .sea.ink {
   color: #37323f;
@@ -39,6 +47,14 @@
   inset: 0;
   display: block;
   touch-action: none;
+}
+
+.sea .canvas {
+  opacity: 0;
+}
+.sea .canvas.here {
+  opacity: 1;
+  transition: opacity 1.4s ease;
 }
 
 .title {
@@ -69,6 +85,7 @@
   padding: 0.55rem 0.75rem;
   font-size: 1.3rem;
   line-height: 1.2;
+  text-shadow: inherit; /* buttons don't, unless they're told to */
   pointer-events: auto;
 }
 /* a phone on its side */
@@ -166,6 +183,7 @@
   text-shadow: 0 1px 10px rgb(40 25 60 / 0.55);
 }
 .edge > * {
+  text-shadow: inherit;
   pointer-events: auto;
 }
 .edge button {

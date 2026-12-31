@@ -21,7 +21,8 @@ const tmp = new THREE.Vector3();
 const goal = new THREE.Vector3();
 
 export class Sea {
-  constructor(el, on = {}) {
+  /** `ink`: whether it begins in ink. */
+  constructor(el, on = {}, { ink = false } = {}) {
     this.el = el;
     this.on = on;
     this.sound = new Sound();
@@ -49,7 +50,7 @@ export class Sea {
     this.terrain = []; // height maps, for the shallows and for keeping the camera out of hillsides
     this.lanterns = [];
     this.zoom = this.zoomed = 1;
-    this.ink = 0; // 1 paints it all in ink
+    this.ink = this.began = P.U.uInk.value = ink ? 1 : 0; // 1 paints it all in ink
     this.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     this.renderer = new THREE.WebGLRenderer({ powerPreference: "high-performance" });
@@ -60,7 +61,14 @@ export class Sea {
     this.patience = 15;
     P.U.uFine.value = this.phone ? 0 : 1;
     T.Pile.dabs = !this.phone;
-    el.appendChild(this.renderer.domElement);
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener("webglcontextlost", () => on.lost?.());
+    canvas.addEventListener("webglcontextrestored", () => this.start().then(() => on.back?.()));
+    // something this machine can't draw at all
+    this.renderer.debug.onShaderError = (gl, program) => {
+      if (!gl.isContextLost()) on.fail?.(new Error(gl.getProgramInfoLog(program)));
+    };
+    el.appendChild(canvas);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.3, 1400);
@@ -134,9 +142,42 @@ export class Sea {
     this.resize();
     P.U.uFlood.value.w = P.U.uVoyage.value = P.U.uClear.value = 0;
     P.setHour(this.hour);
-    this.last = performance.now();
     this.slow = 0;
-    this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /**
+   * Sets it going, once the graphics card has every paint mixed. It mixes them side by side, and leaves the
+   * page free while it does. Left until each is first wanted, they're mixed one by one and everything waits.
+   */
+  async start() {
+    if (this.gone) return;
+    const { renderer, sheet } = this;
+    renderer.setAnimationLoop(null);
+    const mixed = [];
+    const mix = (scene, camera, target) => {
+      renderer.setRenderTarget(target); // they come out differently for the screen
+      mixed.push(renderer.compileAsync(scene, camera));
+    };
+    mix(this.scene, this.camera, this.target);
+    mix(this.trail.scene, this.trail.camera, this.trail.map);
+    for (const [material, target] of [[this.bank, this.banks], [this.edge, this.edges], [this.soften, this.soft], [this.paper, null]]) {
+      sheet.material = material;
+      mix(this.paperScene, this.paperCam, target);
+    }
+    await Promise.all(mixed);
+    if (this.gone) return;
+    // They're only finished off the first time they're used, so paint one picture and wait for it to dry.
+    // Anything there is to ask about them is asked first, or it would have to wait too.
+    for (const paint of renderer.info.programs) paint.getUniforms();
+    this.last = performance.now();
+    this.frame();
+    const gl = renderer.getContext();
+    const dry = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    while (dry && !this.gone && gl.getSyncParameter(dry, gl.SYNC_STATUS) === gl.UNSIGNALED) await new Promise((done) => setTimeout(done, 20));
+    if (this.gone) return;
+    this.last = performance.now();
+    renderer.setAnimationLoop(() => this.frame());
   }
 
   mesh(geo, mat = this.solid) {
@@ -643,7 +684,7 @@ export class Sea {
       [b.t.x, b.t.z] = b.home;
     }
     this.remember({ read: [], finished: false, inky: false });
-    if (this.began) this.ink = this.began;
+    if (this.began) this.ink = 1;
   }
 
   nearestLetter() {
@@ -1524,6 +1565,7 @@ export class Sea {
   }
 
   dispose() {
+    this.gone = true;
     this.renderer.setAnimationLoop(null);
     this.off.forEach((f) => f());
     this.sound.dispose();

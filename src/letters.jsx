@@ -6,9 +6,10 @@ const A = ({ href, children }) => (
   </a>
 );
 
-const Item = ({ href, title, children }) => (
+const Item = ({ href, title, by, children }) => (
   <li>
     <A href={href}>{title}</A>
+    {by ? <span>{by}</span> : null}
     {children ? <span>{children}</span> : null}
   </li>
 );
@@ -63,15 +64,24 @@ export const LETTERS = [
     title: "Papers",
     body: (
       <ul>
-        <Item href="https://openreview.net/pdf?id=IcLmHEb5HO" title="Adaptive Interaction Graphs for Particle Simulation">
+        <Item
+          href="https://openreview.net/pdf?id=IcLmHEb5HO"
+          title="Adaptive Interaction Graphs for Particle Simulation"
+          by="Zhou, A."
+        >
           AI for Physics workshop, ICML 2026
         </Item>
-        <Item href="/efficient-safety-benchmark.pdf" title="Efficient Safety Benchmarking via Item Response Theory">
+        <Item
+          href="/efficient-safety-benchmark.pdf"
+          title="Efficient Safety Benchmarking via Item Response Theory"
+          by="Spagliardi, F.*, Silva, M.*, Datta, A.*, Zhou, A., Bonagiri, V., Cruz, D."
+        >
           Trustworthy AI for Good workshop, ICML 2026
         </Item>
         <Item
           href="/from-tokens-to-semantics.pdf"
           title="From Tokens to Semantics: The Emergence and Stabilization of Polysemanticity in Language Models"
+          by="Limaye, S.*, Ramesh, A.*, Zhou, A.*, et al."
         >
           Mechanistic Interpretability workshop, NeurIPS 2025
         </Item>

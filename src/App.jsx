@@ -1,10 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Sea } from "./sea/Sea";
-import * as P from "./sea/paint";
 import { LETTERS } from "./letters";
 import "./sea.css";
 
 const HOUR_NAMES = ["midnight", "dawn", "noon", "dusk"];
+const asked = new URLSearchParams(location.search);
+const INK = !asked.has("paint"); // it begins in ink, and ?paint begins it in gouache
+
+/** aidenzhou.dev/papers, or aidenzhou.dev/#papers. The old site called one of them something else. */
+function linked() {
+  const page = location.pathname.split("/")[1];
+  return LETTERS.find((l) => `#${l.id}` === location.hash || l.id === (page === "experience" ? "work" : page))?.id ?? null;
+}
+/** Once that letter is folded up again, the address is just the sea. */
+function unlink() {
+  if (location.pathname !== "/" || location.hash) history.replaceState(null, "", `/${location.search}`);
+}
 
 function Letter({ letter, onOpen, onClose, onAgain, onEnding }) {
   const ref = useRef(null);
@@ -49,51 +59,89 @@ export default function App() {
   const mount = useRef(null);
   const sea = useRef(null);
   const dial = useRef(null);
-  const [open, setOpen] = useState(() => LETTERS.find((l) => `#${l.id}` === location.hash)?.id ?? null); // aidenzhou.dev/#work
+  const [open, setOpen] = useState(linked);
   const [sound, setSound] = useState(false);
+  const [here, setHere] = useState(false); // the sea is painted, and can be shown
   const [sailed, setSailed] = useState(false);
   const [ending, setEnding] = useState(false);
   const [land, setLand] = useState(false);
   const [failed, setFailed] = useState(false);
 
+  // what's been pressed while the sea was still on its way
+  const now = useRef({});
+  now.current = { open, sound };
+
   useEffect(() => {
     let s;
-    try {
-      s = new Sea(mount.current, {
-        letter: (id) => {
-          setOpen(id);
-          setSailed(true); // the title makes way for what happens when it's closed
-        },
-        sail: () => setSailed(true),
-        land: setLand,
-        ending: (on) => {
-          setEnding(on);
-          if (on) setSailed(true);
-        },
-        // written straight to the DOM: this runs every frame
-        hour: (h) => {
-          // dark words on pale paper
-          mount.current?.parentElement.classList.toggle("ink", s?.ink > 0 && Math.abs(((h % 1) + 1) % 1 - 0.5) < 0.33);
-          const el = dial.current;
-          if (!el || el.matches(":active")) return;
-          el.value = (h + 0.5) % 1;
-          el.setAttribute("aria-valuetext", `near ${HOUR_NAMES[Math.round(h * 4) % 4]}`);
-        },
-      });
-      sea.current = s;
-      if (import.meta.env.DEV) window.sea = s;
-      if (new URLSearchParams(location.search).has("ink")) s.ink = s.began = P.U.uInk.value = 1;
-      const kind = new URLSearchParams(location.search).get("weather");
-      if (kind) s.brew(kind, 1e6);
-      if (new URLSearchParams(location.search).has("ending")) s.end(Object.keys(s.marks)); // a preview, with everything lit
-    } catch (err) {
-      console.error(err);
-      setFailed(true);
-    }
-    return () => {
+    let gone = false;
+    let timer;
+    let lost = 0;
+    const close = () => {
+      gone = true;
+      clearTimeout(timer);
       s?.dispose();
       sea.current = null;
     };
+    // without the sea there are still the letters, on a plain page
+    const fail = (err) => {
+      if (gone) return;
+      console.error(err);
+      close();
+      setFailed(true);
+    };
+    const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    const on = {
+      letter: (id) => {
+        setOpen(id);
+        setSailed(true); // the title makes way for what happens when it's closed
+      },
+      sail: () => setSailed(true),
+      land: setLand,
+      ending: (is) => {
+        setEnding(is);
+        if (is) setSailed(true);
+      },
+      // written straight to the DOM: this runs every frame
+      hour: (h) => {
+        // dark words on pale paper
+        mount.current?.parentElement.classList.toggle("ink", s?.ink > 0 && Math.abs(((h % 1) + 1) % 1 - 0.5) < 0.33);
+        const el = dial.current;
+        if (!el || el.matches(":active")) return;
+        el.value = (h + 0.5) % 1;
+        el.setAttribute("aria-valuetext", `near ${HOUR_NAMES[Math.round(h * 4) % 4]}`);
+      },
+      // The graphics can crash, or be taken away while the page is out of sight. They mostly come straight back.
+      lost: () => {
+        setHere(false);
+        const wait = () => {
+          timer = setTimeout(() => (document.hidden ? wait() : fail(new Error("The graphics crashed and didn't come back"))), 5000);
+        };
+        clearTimeout(timer);
+        if (++lost > 3) fail(new Error("The graphics keep crashing"));
+        else wait();
+      },
+      back: () => {
+        clearTimeout(timer);
+        frame().then(frame).then(() => gone || setHere(true));
+      },
+      fail,
+    };
+    (async () => {
+      const { Sea } = await import("./sea/Sea");
+      await frame(); // building it holds everything else up, so the name and the links go first
+      if (gone || !mount.current) return;
+      s = new Sea(mount.current, on, { ink: INK });
+      sea.current = s;
+      if (import.meta.env.DEV) window.sea = s;
+      if (asked.get("weather")) s.brew(asked.get("weather"), 1e6);
+      if (asked.has("ending")) s.end(Object.keys(s.marks)); // a preview, with everything lit
+      s.pause(Boolean(now.current.open));
+      if (now.current.sound) s.sound.toggle(true);
+      await s.start();
+      await frame();
+      if (!gone) setHere(true);
+    })().catch(fail);
+    return close;
   }, []);
 
   // a prototype: I goes back and forth between gouache and ink
@@ -107,7 +155,7 @@ export default function App() {
 
   // on the dev server, ?fps shows how smoothly it's running
   const meter = useRef(null);
-  const metered = import.meta.env.DEV && new URLSearchParams(location.search).has("fps");
+  const metered = import.meta.env.DEV && asked.has("fps");
   useEffect(() => {
     if (!metered) return;
     let id;
@@ -160,8 +208,8 @@ export default function App() {
     );
 
   return (
-    <main className="sea">
-      <div ref={mount} className="canvas" />
+    <main className={INK ? "sea paper ink" : "sea"}>
+      <div ref={mount} className={here ? "canvas here" : "canvas"} />
       {metered ? <output ref={meter} className="meter" /> : null}
       <header className={sailed ? "title away" : "title"}>
         <h1>Aiden Zhou</h1>
@@ -216,7 +264,12 @@ export default function App() {
       </div>
       {letter ? (
         <Letter
-          letter={letter} onOpen={setOpen} onClose={() => setOpen(null)}
+          letter={letter}
+          onOpen={setOpen}
+          onClose={() => {
+            unlink();
+            setOpen(null);
+          }}
           onEnding={
             sea.current?.memory.finished && !ending
               ? () => {
